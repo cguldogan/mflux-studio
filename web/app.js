@@ -1,0 +1,908 @@
+(() => {
+  const state = {
+    capabilities: null,
+    commands: [],
+    selectedCommand: null,
+    jobs: new Map(),
+    activeJobId: null,
+    gallery: [],
+    currentStageItem: null,
+    modalItem: null,
+    timerHandle: null,
+    activeStartedAt: null,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  // Elements
+  const elMfluxMeta = $("mflux-meta");
+  const elSseStatus = $("sse-status");
+  const elSseStatusText = $("sse-status-text");
+  const elQueuePill = $("queue-pill");
+  const elQueuePillText = $("queue-pill-text");
+  const elRefreshCapsBtn = $("refresh-caps-btn");
+
+  const elForm = $("gen-form");
+  const elShowAllCmds = $("show-all-cmds");
+  const elCmdSelect = $("command-select");
+  const elCmdDesc = $("command-desc");
+  const elVariantField = $("variant-field");
+  const elVariantSelect = $("variant-select");
+  const elCustomModelField = $("custom-model-field");
+  const elCustomModelInput = $("custom-model-input");
+
+  const elPromptInput = $("prompt-input");
+  const elNegPromptField = $("neg-prompt-field");
+  const elNegPromptInput = $("neg-prompt-input");
+
+  const elWidthInput = $("width-input");
+  const elHeightInput = $("height-input");
+  const elAspectLabel = $("aspect-label");
+  const elSizePresets = $("size-presets");
+
+  const elStepsInput = $("steps-input");
+  const elQuantizeField = $("quantize-field");
+  const elQuantizeSelect = $("quantize-select");
+  const elGuidanceField = $("guidance-field");
+  const elGuidanceLabel = $("guidance-label");
+  const elGuidanceInput = $("guidance-input");
+  const elSeedInput = $("seed-input");
+  const elRandomSeedBtn = $("random-seed-btn");
+
+  const elLowRamCheck = $("low-ram-check");
+  const elVaeTilingCheck = $("vae-tiling-check");
+  const elSmallTeCheck = $("small-te-check");
+  const elSsdStreamCheck = $("ssd-stream-check");
+  const elSchedulerInput = $("scheduler-input");
+  const elPrecisionSelect = $("precision-select");
+  const elCacheLimitInput = $("cache-limit-input");
+  const elStepCacheInput = $("step-cache-input");
+  const elBaseModelInput = $("base-model-input");
+  const elExtraArgsInput = $("extra-args-input");
+
+  const elCliPreview = $("cli-preview");
+  const elCopyCliPreviewBtn = $("copy-cli-preview-btn");
+  const elGenerateBtn = $("generate-btn");
+
+  const elStageBadge = $("stage-status-badge");
+  const elStageSubtitle = $("stage-subtitle");
+  const elStageTimer = $("stage-timer");
+  const elCancelJobBtn = $("cancel-job-btn");
+  const elProgressWrap = $("progress-wrap");
+  const elProgressFill = $("progress-fill");
+  const elProgressStage = $("progress-stage");
+  const elProgressPct = $("progress-pct");
+  const elEmptyStage = $("empty-stage");
+  const elStageImage = $("stage-image");
+  const elStageFooter = $("stage-footer");
+  const elStageMetaPills = $("stage-meta-pills");
+  const elStageRemixBtn = $("stage-remix-btn");
+  const elStageCopyCliBtn = $("stage-copy-cli-btn");
+  const elStageDownloadBtn = $("stage-download-btn");
+  const elLogsDrawer = $("logs-drawer");
+  const elLogsCount = $("logs-count");
+  const elLogsOutput = $("logs-output");
+
+  const elGalleryCount = $("gallery-count");
+  const elGallerySearch = $("gallery-search");
+  const elGalleryGrid = $("gallery-grid");
+  const elEmptyGallery = $("empty-gallery");
+
+  const elModal = $("lightbox-modal");
+  const elModalClose = $("modal-close-btn");
+  const elModalImage = $("modal-image");
+  const elModalPrompt = $("modal-prompt");
+  const elModalNegWrap = $("modal-neg-wrap");
+  const elModalNegPrompt = $("modal-neg-prompt");
+  const elModalMetaGrid = $("modal-meta-grid");
+  const elModalCli = $("modal-cli");
+  const elModalRemixBtn = $("modal-remix-btn");
+  const elModalCopyCliBtn = $("modal-copy-cli-btn");
+  const elModalDownloadBtn = $("modal-download-btn");
+  const elModalDeleteBtn = $("modal-delete-btn");
+
+  const elToast = $("toast");
+
+  let toastTimer = null;
+  function showToast(msg) {
+    elToast.textContent = msg;
+    elToast.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      elToast.hidden = true;
+    }, 2600);
+  }
+
+  async function copyText(text, label = "Copied") {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(label);
+    } catch {
+      showToast("Copy failed");
+    }
+  }
+
+  function getOption(cmd, flag) {
+    if (!cmd || !cmd.options) return null;
+    return cmd.options.find((o) => o.flag === flag) || null;
+  }
+
+  function isUsable(cmd, flag) {
+    const opt = getOption(cmd, flag);
+    return Boolean(opt && (opt.status === "honored" || opt.status === "conditional"));
+  }
+
+  function splitExtraArgs(str) {
+    if (!str || !str.trim()) return [];
+    const tokens = [];
+    let current = "";
+    let quote = null;
+    for (let i = 0; i < str.length; i++) {
+      const ch = str[i];
+      if (quote) {
+        if (ch === quote) quote = null;
+        else current += ch;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (/\s/.test(ch)) {
+        if (current) {
+          tokens.push(current);
+          current = "";
+        }
+      } else {
+        current += ch;
+      }
+    }
+    if (current) tokens.push(current);
+    return tokens;
+  }
+
+  function populateCommands(preferredCmdName = null) {
+    const showAll = elShowAllCmds.checked;
+    const cmds = state.commands.filter((c) => showAll || c.category === "text-to-image");
+    const cached = cmds.filter((c) => c.has_cached_model);
+    const other = cmds.filter((c) => !c.has_cached_model);
+
+    elCmdSelect.innerHTML = "";
+
+    const addGroup = (label, list) => {
+      if (!list.length) return;
+      const group = document.createElement("optgroup");
+      group.label = label;
+      for (const cmd of list) {
+        const opt = document.createElement("option");
+        opt.value = cmd.command;
+        const shortName = cmd.command.replace(/^mflux-generate-?/, "") || "flux1 (classic)";
+        const tag = cmd.has_cached_model ? "● " : "";
+        opt.textContent = `${tag}${shortName}  (${cmd.command})`;
+        group.appendChild(opt);
+      }
+      elCmdSelect.appendChild(group);
+    };
+
+    addGroup("Cached Locally", cached);
+    addGroup(cached.length ? "Other Models (Auto-Download)" : "Discovered Models", other);
+
+    const target =
+      preferredCmdName && cmds.some((c) => c.command === preferredCmdName)
+        ? preferredCmdName
+        : cached[0]?.command || cmds[0]?.command;
+
+    if (target) {
+      elCmdSelect.value = target;
+      onCommandChange();
+    }
+  }
+
+  function onCommandChange(preferredVariant = null) {
+    const cmd = state.commands.find((c) => c.command === elCmdSelect.value);
+    state.selectedCommand = cmd || null;
+    if (!cmd) return;
+
+    elCmdDesc.textContent = cmd.description || "";
+
+    // Populate model variants
+    const variants = cmd.model_variants || [];
+    elVariantSelect.innerHTML = "";
+
+    if (variants.length > 0) {
+      for (const v of variants) {
+        const opt = document.createElement("option");
+        opt.value = v.name;
+        opt.textContent = v.cached ? `● ${v.name} (cached)` : v.name;
+        elVariantSelect.appendChild(opt);
+      }
+    } else {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "Default model";
+      elVariantSelect.appendChild(opt);
+    }
+
+    if (isUsable(cmd, "--model")) {
+      const customOpt = document.createElement("option");
+      customOpt.value = "__custom__";
+      customOpt.textContent = "Custom HuggingFace repo / local path...";
+      elVariantSelect.appendChild(customOpt);
+      elVariantField.hidden = false;
+    } else {
+      elVariantField.hidden = true;
+    }
+
+    if (preferredVariant) {
+      const match = variants.some((v) => v.name === preferredVariant);
+      if (match) {
+        elVariantSelect.value = preferredVariant;
+        elCustomModelField.hidden = true;
+      } else {
+        elVariantSelect.value = "__custom__";
+        elCustomModelField.hidden = false;
+        elCustomModelInput.value = preferredVariant;
+      }
+    } else {
+      const defaultVar =
+        variants.find((v) => v.cached)?.name || cmd.default_model || variants[0]?.name || "";
+      elVariantSelect.value = defaultVar;
+      elCustomModelField.hidden = elVariantSelect.value !== "__custom__";
+    }
+
+    // Negative prompt
+    elNegPromptField.hidden = !isUsable(cmd, "--negative-prompt");
+
+    // Guidance
+    const guidanceOpt = getOption(cmd, "--guidance");
+    const guidanceUsable = Boolean(
+      guidanceOpt && (guidanceOpt.status === "honored" || guidanceOpt.status === "conditional")
+    );
+    elGuidanceField.hidden = !guidanceUsable;
+    if (guidanceOpt && guidanceOpt.status === "conditional" && guidanceOpt.condition) {
+      elGuidanceLabel.textContent = "Guidance (conditional)";
+      elGuidanceLabel.title = guidanceOpt.condition;
+    } else {
+      elGuidanceLabel.textContent = "Guidance";
+      elGuidanceLabel.title = "";
+    }
+
+    // Quantize choices
+    const quantOpt = getOption(cmd, "--quantize");
+    elQuantizeField.hidden = !isUsable(cmd, "--quantize");
+    const prevQuant = elQuantizeSelect.value || "auto";
+    elQuantizeSelect.innerHTML = `<option value="auto">Auto (RAM)</option>`;
+    const choices = quantOpt?.choices || ["4", "6", "8", "bf16", "none"];
+    for (const c of choices) {
+      const opt = document.createElement("option");
+      opt.value = c;
+      opt.textContent = /^\d+$/.test(c) ? `${c}-bit (-q ${c})` : c;
+      elQuantizeSelect.appendChild(opt);
+    }
+    if ([...elQuantizeSelect.options].some((o) => o.value === prevQuant)) {
+      elQuantizeSelect.value = prevQuant;
+    }
+
+    // Advanced options visibility
+    $("opt-low-ram").hidden = !isUsable(cmd, "--low-ram");
+    $("opt-vae-tiling").hidden = !isUsable(cmd, "--vae-tiling");
+    $("opt-small-te").hidden = !isUsable(cmd, "--small-text-encoder");
+    $("opt-ssd-stream").hidden = !isUsable(cmd, "--ssd-stream");
+    $("opt-scheduler").hidden = !isUsable(cmd, "--scheduler");
+    $("opt-precision").hidden = !isUsable(cmd, "--compute-precision");
+    $("opt-cache-limit").hidden = !isUsable(cmd, "--mlx-cache-limit-gb");
+    $("opt-step-cache").hidden = !isUsable(cmd, "--step-cache-ratio");
+    $("opt-base-model").hidden = !isUsable(cmd, "--base-model");
+
+    updateCliPreview();
+  }
+
+  function buildRequestPayload() {
+    const cmd = state.selectedCommand;
+    let model = null;
+    if (elVariantSelect.value === "__custom__") {
+      model = elCustomModelInput.value.trim() || null;
+    } else if (elVariantSelect.value) {
+      model = elVariantSelect.value;
+    }
+
+    const intOrNull = (val) => {
+      const n = parseInt(val, 10);
+      return Number.isFinite(n) ? n : null;
+    };
+    const floatOrNull = (val) => {
+      const n = parseFloat(val);
+      return Number.isFinite(n) ? n : null;
+    };
+
+    return {
+      command: cmd ? cmd.command : elCmdSelect.value,
+      prompt: elPromptInput.value.trim(),
+      negative_prompt: !elNegPromptField.hidden ? elNegPromptInput.value.trim() || null : null,
+      model,
+      base_model: elBaseModelInput.value.trim() || null,
+      width: intOrNull(elWidthInput.value),
+      height: intOrNull(elHeightInput.value),
+      steps: intOrNull(elStepsInput.value),
+      guidance: !elGuidanceField.hidden ? floatOrNull(elGuidanceInput.value) : null,
+      seed: intOrNull(elSeedInput.value),
+      quantize: elQuantizeSelect.value !== "auto" ? elQuantizeSelect.value : null,
+      scheduler: elSchedulerInput.value.trim() || null,
+      compute_precision: elPrecisionSelect.value || null,
+      low_ram: elLowRamCheck.checked,
+      vae_tiling: elVaeTilingCheck.checked,
+      small_text_encoder: elSmallTeCheck.checked,
+      ssd_stream: elSsdStreamCheck.checked,
+      mlx_cache_limit_gb: floatOrNull(elCacheLimitInput.value),
+      step_cache_ratio: floatOrNull(elStepCacheInput.value),
+      extra_args: splitExtraArgs(elExtraArgsInput.value),
+    };
+  }
+
+  function shellQuote(arg) {
+    if (/^[a-zA-Z0-9._/:-=]+$/.test(arg)) return arg;
+    return `'${arg.replace(/'/g, "'\\''")}'`;
+  }
+
+  function updateCliPreview() {
+    const cmd = state.selectedCommand;
+    if (!cmd) return;
+    const req = buildRequestPayload();
+    const parts = [cmd.command];
+
+    if (req.model && isUsable(cmd, "--model")) parts.push("--model", shellQuote(req.model));
+    if (req.base_model && isUsable(cmd, "--base-model"))
+      parts.push("--base-model", shellQuote(req.base_model));
+    parts.push("--prompt", shellQuote(req.prompt || "<your prompt>"));
+    if (req.negative_prompt && isUsable(cmd, "--negative-prompt"))
+      parts.push("--negative-prompt", shellQuote(req.negative_prompt));
+    if (req.width && isUsable(cmd, "--width")) parts.push("--width", String(req.width));
+    if (req.height && isUsable(cmd, "--height")) parts.push("--height", String(req.height));
+    if (req.steps && isUsable(cmd, "--steps")) parts.push("--steps", String(req.steps));
+    if (req.guidance != null && isUsable(cmd, "--guidance"))
+      parts.push("--guidance", String(req.guidance));
+    if (req.seed != null && isUsable(cmd, "--seed")) parts.push("--seed", String(req.seed));
+    if (req.quantize && isUsable(cmd, "--quantize")) parts.push("-q", req.quantize);
+    if (req.low_ram && isUsable(cmd, "--low-ram")) parts.push("--low-ram");
+    if (req.vae_tiling && isUsable(cmd, "--vae-tiling")) parts.push("--vae-tiling");
+    if (req.small_text_encoder && isUsable(cmd, "--small-text-encoder"))
+      parts.push("--small-text-encoder");
+    if (req.ssd_stream && isUsable(cmd, "--ssd-stream")) parts.push("--ssd-stream");
+    if (req.scheduler && isUsable(cmd, "--scheduler"))
+      parts.push("--scheduler", shellQuote(req.scheduler));
+    if (req.compute_precision && isUsable(cmd, "--compute-precision"))
+      parts.push("--compute-precision", req.compute_precision);
+    if (req.mlx_cache_limit_gb && isUsable(cmd, "--mlx-cache-limit-gb"))
+      parts.push("--mlx-cache-limit-gb", String(req.mlx_cache_limit_gb));
+    if (req.step_cache_ratio && isUsable(cmd, "--step-cache-ratio"))
+      parts.push("--step-cache-ratio", String(req.step_cache_ratio));
+    for (const a of req.extra_args) parts.push(shellQuote(a));
+
+    elCliPreview.textContent = parts.join(" ");
+    elAspectLabel.textContent = `${req.width || "auto"} × ${req.height || "auto"}`;
+  }
+
+  function updateQueuePill() {
+    let running = 0;
+    let queued = 0;
+    for (const j of state.jobs.values()) {
+      if (j.status === "running") running++;
+      else if (j.status === "queued") queued++;
+    }
+    const total = running + queued;
+    if (total === 0) {
+      elQueuePill.hidden = true;
+    } else {
+      elQueuePill.hidden = false;
+      elQueuePillText.textContent =
+        queued > 0 ? `${running} running · ${queued} queued` : `1 generating`;
+    }
+  }
+
+  function startTimer(startedIso) {
+    stopTimer();
+    state.activeStartedAt = startedIso ? new Date(startedIso).getTime() : Date.now();
+    elStageTimer.hidden = false;
+    const tick = () => {
+      const secs = Math.max(0, (Date.now() - state.activeStartedAt) / 1000);
+      elStageTimer.textContent = `${secs.toFixed(1)}s`;
+    };
+    tick();
+    state.timerHandle = setInterval(tick, 100);
+  }
+
+  function stopTimer(finalSecs = null) {
+    if (state.timerHandle) {
+      clearInterval(state.timerHandle);
+      state.timerHandle = null;
+    }
+    if (finalSecs != null) {
+      elStageTimer.hidden = false;
+      elStageTimer.textContent = `${finalSecs.toFixed(1)}s`;
+    }
+  }
+
+  function renderActiveJob(job) {
+    if (!job) return;
+    state.activeJobId = job.id;
+
+    elStageSubtitle.textContent = `${job.request.model || job.request.command} — ${job.request.prompt}`;
+
+    // Logs
+    elLogsOutput.textContent = (job.logs || []).join("\n");
+    elLogsCount.textContent = `${(job.logs || []).length} lines`;
+    elLogsOutput.scrollTop = elLogsOutput.scrollHeight;
+
+    // Status badge & progress
+    elStageBadge.className = "badge";
+    if (job.status === "queued") {
+      elStageBadge.textContent = "Queued";
+      elProgressWrap.hidden = false;
+      elProgressFill.classList.add("indeterminate");
+      elProgressFill.style.width = "";
+      elProgressStage.textContent = "Waiting in queue...";
+      elProgressPct.textContent = "";
+      elCancelJobBtn.hidden = false;
+      stopTimer();
+      elStageTimer.hidden = true;
+    } else if (job.status === "running") {
+      elStageBadge.textContent = "Generating";
+      elStageBadge.classList.add("badge-running");
+      elProgressWrap.hidden = false;
+      elCancelJobBtn.hidden = false;
+      elProgressStage.textContent = job.stage || "Running...";
+      if (job.progress_pct != null) {
+        elProgressFill.classList.remove("indeterminate");
+        elProgressFill.style.width = `${job.progress_pct}%`;
+        elProgressPct.textContent =
+          job.step != null && job.total_steps != null
+            ? `${job.step}/${job.total_steps} (${Math.round(job.progress_pct)}%)`
+            : `${Math.round(job.progress_pct)}%`;
+      } else {
+        elProgressFill.classList.add("indeterminate");
+        elProgressFill.style.width = "";
+        elProgressPct.textContent = "";
+      }
+      if (!state.timerHandle) startTimer(job.started_at);
+    } else if (job.status === "completed") {
+      elStageBadge.textContent = "Done";
+      elStageBadge.classList.add("badge-success");
+      elProgressWrap.hidden = true;
+      elCancelJobBtn.hidden = true;
+      stopTimer(job.duration_secs);
+      if (job.image_url) {
+        showStageImage({
+          id: job.id,
+          filename: job.output_filename,
+          image_url: job.image_url,
+          command: job.request.command,
+          model: job.request.model,
+          prompt: job.request.prompt,
+          negative_prompt: job.request.negative_prompt,
+          width: job.request.width,
+          height: job.request.height,
+          steps: job.request.steps,
+          guidance: job.request.guidance,
+          seed: job.request.seed,
+          quantize: job.request.quantize,
+          duration_secs: job.duration_secs,
+          cli_command: job.cli_command,
+          request: job.request,
+        });
+      }
+    } else if (job.status === "failed") {
+      elStageBadge.textContent = "Failed";
+      elStageBadge.classList.add("badge-error");
+      elProgressWrap.hidden = true;
+      elCancelJobBtn.hidden = true;
+      stopTimer(job.duration_secs);
+      elStageSubtitle.textContent = job.error || "Generation failed";
+      elLogsDrawer.open = true;
+    } else if (job.status === "cancelled") {
+      elStageBadge.textContent = "Cancelled";
+      elStageBadge.classList.add("badge-muted");
+      elProgressWrap.hidden = true;
+      elCancelJobBtn.hidden = true;
+      stopTimer(job.duration_secs);
+    }
+  }
+
+  function showStageImage(item) {
+    state.currentStageItem = item;
+    elEmptyStage.hidden = true;
+    elStageImage.src = item.image_url;
+    elStageImage.hidden = false;
+    elStageFooter.hidden = false;
+
+    const pills = [];
+    if (item.model || item.command) pills.push(item.model || item.command);
+    if (item.width && item.height) pills.push(`${item.width}×${item.height}`);
+    if (item.steps) pills.push(`${item.steps} steps`);
+    if (item.quantize) pills.push(`q${item.quantize}`);
+    if (item.seed != null) pills.push(`seed ${item.seed}`);
+    if (item.duration_secs != null) pills.push(`${item.duration_secs.toFixed(1)}s`);
+
+    elStageMetaPills.innerHTML = pills
+      .map((p) => `<span class="meta-pill">${escapeHtml(p)}</span>`)
+      .join("");
+    elStageDownloadBtn.href = item.image_url;
+    elStageDownloadBtn.download = item.filename || "mflux-image.png";
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function renderGallery() {
+    const query = elGallerySearch.value.trim().toLowerCase();
+    const filtered = state.gallery.filter((item) => {
+      if (!query) return true;
+      const hay = `${item.prompt} ${item.model || ""} ${item.command} ${item.seed ?? ""}`.toLowerCase();
+      return hay.includes(query);
+    });
+
+    elGalleryCount.textContent = String(state.gallery.length);
+    elGalleryGrid.innerHTML = "";
+    elEmptyGallery.hidden = filtered.length > 0;
+
+    for (const item of filtered) {
+      const card = document.createElement("article");
+      card.className = "gallery-card";
+      const modelLabel = item.model || item.command.replace(/^mflux-generate-?/, "");
+      const dur = item.duration_secs != null ? `${item.duration_secs.toFixed(1)}s` : "";
+      card.innerHTML = `
+        <div class="gallery-thumb">
+          <img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.prompt)}" loading="lazy" />
+        </div>
+        <div class="gallery-card-info">
+          <div class="gallery-card-prompt">${escapeHtml(item.prompt)}</div>
+          <div class="gallery-card-meta">
+            <span>${escapeHtml(modelLabel)}</span>
+            <span>${escapeHtml(dur)}</span>
+          </div>
+        </div>
+      `;
+      card.addEventListener("click", () => openModal(item));
+      elGalleryGrid.appendChild(card);
+    }
+  }
+
+  function openModal(item) {
+    state.modalItem = item;
+    elModalImage.src = item.image_url;
+    elModalPrompt.textContent = item.prompt || "";
+
+    if (item.negative_prompt) {
+      elModalNegWrap.hidden = false;
+      elModalNegPrompt.textContent = item.negative_prompt;
+    } else {
+      elModalNegWrap.hidden = true;
+    }
+
+    const rows = [
+      ["Command", item.command],
+      ["Model", item.model || "default"],
+      ["Size", item.width && item.height ? `${item.width} × ${item.height}` : "auto"],
+      ["Steps", item.steps != null ? String(item.steps) : "auto"],
+      ["Guidance", item.guidance != null ? String(item.guidance) : "auto"],
+      ["Quantize", item.quantize || "auto"],
+      ["Seed", item.seed != null ? String(item.seed) : "—"],
+      ["Duration", item.duration_secs != null ? `${item.duration_secs.toFixed(2)}s` : "—"],
+      ["Created", item.created_at ? new Date(item.created_at).toLocaleString() : "—"],
+    ];
+    elModalMetaGrid.innerHTML = rows
+      .map(([k, v]) => `<dt>${escapeHtml(k)}</dt><dd>${escapeHtml(v)}</dd>`)
+      .join("");
+
+    elModalCli.textContent = item.cli_command || "—";
+    elModalDownloadBtn.href = item.image_url;
+    elModalDownloadBtn.download = item.filename || "mflux-image.png";
+    elModal.hidden = false;
+  }
+
+  function closeModal() {
+    elModal.hidden = true;
+    state.modalItem = null;
+  }
+
+  function applyRemix(item) {
+    if (!item) return;
+    const req = item.request || item;
+    if (req.command) {
+      if (
+        !elShowAllCmds.checked &&
+        state.commands.find((c) => c.command === req.command && c.category !== "text-to-image")
+      ) {
+        elShowAllCmds.checked = true;
+      }
+      populateCommands(req.command);
+      onCommandChange(req.model || null);
+    }
+    if (req.prompt) elPromptInput.value = req.prompt;
+    elNegPromptInput.value = req.negative_prompt || "";
+    if (req.width) elWidthInput.value = req.width;
+    if (req.height) elHeightInput.value = req.height;
+    elStepsInput.value = req.steps != null ? req.steps : "";
+    elGuidanceInput.value = req.guidance != null ? req.guidance : "";
+    elSeedInput.value = req.seed != null ? req.seed : "";
+    elQuantizeSelect.value = req.quantize || "auto";
+    elLowRamCheck.checked = Boolean(req.low_ram);
+    elVaeTilingCheck.checked = Boolean(req.vae_tiling);
+    elSmallTeCheck.checked = Boolean(req.small_text_encoder);
+    elSsdStreamCheck.checked = Boolean(req.ssd_stream);
+    elSchedulerInput.value = req.scheduler || "";
+    elPrecisionSelect.value = req.compute_precision || "";
+    elCacheLimitInput.value = req.mlx_cache_limit_gb != null ? req.mlx_cache_limit_gb : "";
+    elStepCacheInput.value = req.step_cache_ratio != null ? req.step_cache_ratio : "";
+    elBaseModelInput.value = req.base_model || "";
+    elExtraArgsInput.value = Array.isArray(req.extra_args) ? req.extra_args.join(" ") : "";
+
+    syncPresetChipHighlight();
+    updateCliPreview();
+    closeModal();
+    showToast("Loaded settings into composer");
+  }
+
+  function syncPresetChipHighlight() {
+    const w = parseInt(elWidthInput.value, 10);
+    const h = parseInt(elHeightInput.value, 10);
+    for (const chip of elSizePresets.querySelectorAll(".chip")) {
+      const cw = parseInt(chip.dataset.w, 10);
+      const ch = parseInt(chip.dataset.h, 10);
+      chip.classList.toggle("active", cw === w && ch === h);
+    }
+  }
+
+  // API & SSE
+  async function loadInitialData() {
+    const [healthRes, capsRes, jobsRes, galleryRes] = await Promise.all([
+      fetch("/api/health"),
+      fetch("/api/capabilities"),
+      fetch("/api/jobs"),
+      fetch("/api/gallery"),
+    ]);
+
+    const health = await healthRes.json();
+    const caps = await capsRes.json();
+    const jobs = await jobsRes.json();
+    const gallery = await galleryRes.json();
+
+    state.capabilities = caps;
+    state.commands = caps.commands || [];
+    elMfluxMeta.textContent = `mflux v${caps.mflux_version} · ${health.text_to_image_commands} text-to-image models`;
+
+    populateCommands();
+
+    state.jobs.clear();
+    for (const j of jobs) state.jobs.set(j.id, j);
+    updateQueuePill();
+
+    const runningOrQueued = jobs.find((j) => j.status === "running" || j.status === "queued");
+    if (runningOrQueued) {
+      renderActiveJob(runningOrQueued);
+    }
+
+    state.gallery = gallery;
+    renderGallery();
+    if (!runningOrQueued && gallery.length > 0) {
+      showStageImage(gallery[0]);
+      elStageBadge.textContent = "Latest";
+      elStageSubtitle.textContent = `${gallery[0].model || gallery[0].command} — ${gallery[0].prompt}`;
+    }
+  }
+
+  function connectSSE() {
+    const es = new EventSource("/api/events");
+    es.onopen = () => {
+      elSseStatus.className = "status-pill connected";
+      elSseStatusText.textContent = "Connected";
+    };
+    es.onerror = () => {
+      elSseStatus.className = "status-pill error";
+      elSseStatusText.textContent = "Reconnecting...";
+    };
+    es.onmessage = (ev) => {
+      if (!ev.data || ev.data === "keepalive") return;
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+
+      if (msg.type === "job_updated") {
+        const job = msg.job;
+        state.jobs.set(job.id, job);
+        updateQueuePill();
+        if (
+          !state.activeJobId ||
+          state.activeJobId === job.id ||
+          job.status === "running"
+        ) {
+          renderActiveJob(job);
+        }
+      } else if (msg.type === "job_log") {
+        const job = state.jobs.get(msg.job_id);
+        if (job) {
+          job.logs = job.logs || [];
+          if (job.logs[job.logs.length - 1] !== msg.line) {
+            job.logs.push(msg.line);
+            if (job.logs.length > 400) job.logs.shift();
+          }
+          if (state.activeJobId === msg.job_id) {
+            elLogsOutput.textContent = job.logs.join("\n");
+            elLogsCount.textContent = `${job.logs.length} lines`;
+            elLogsOutput.scrollTop = elLogsOutput.scrollHeight;
+          }
+        }
+      } else if (msg.type === "job_progress") {
+        const job = state.jobs.get(msg.job_id);
+        if (job) {
+          job.step = msg.step;
+          job.total_steps = msg.total_steps;
+          job.progress_pct = msg.pct;
+          job.stage = msg.stage;
+          if (state.activeJobId === msg.job_id) {
+            elProgressFill.classList.remove("indeterminate");
+            elProgressFill.style.width = `${msg.pct}%`;
+            elProgressStage.textContent = msg.stage;
+            elProgressPct.textContent = `${msg.step}/${msg.total_steps} (${Math.round(msg.pct)}%)`;
+          }
+        }
+      } else if (msg.type === "gallery_updated") {
+        const item = msg.item;
+        state.gallery = [item, ...state.gallery.filter((g) => g.id !== item.id)];
+        renderGallery();
+      }
+    };
+  }
+
+  // Event listeners
+  elShowAllCmds.addEventListener("change", () => populateCommands(elCmdSelect.value));
+  elCmdSelect.addEventListener("change", () => onCommandChange());
+  elVariantSelect.addEventListener("change", () => {
+    elCustomModelField.hidden = elVariantSelect.value !== "__custom__";
+    updateCliPreview();
+  });
+
+  elForm.addEventListener("input", () => {
+    syncPresetChipHighlight();
+    updateCliPreview();
+  });
+  elForm.addEventListener("change", updateCliPreview);
+
+  elSizePresets.addEventListener("click", (e) => {
+    const btn = e.target.closest(".chip");
+    if (!btn) return;
+    elWidthInput.value = btn.dataset.w;
+    elHeightInput.value = btn.dataset.h;
+    syncPresetChipHighlight();
+    updateCliPreview();
+  });
+
+  elRandomSeedBtn.addEventListener("click", () => {
+    elSeedInput.value = "";
+    updateCliPreview();
+    showToast("Seed set to random");
+  });
+
+  elCopyCliPreviewBtn.addEventListener("click", () => {
+    copyText(elCliPreview.textContent, "CLI command copied");
+  });
+
+  elRefreshCapsBtn.addEventListener("click", async () => {
+    elRefreshCapsBtn.disabled = true;
+    elRefreshCapsBtn.textContent = "↻ Refreshing...";
+    try {
+      const res = await fetch("/api/capabilities/refresh", { method: "POST" });
+      if (!res.ok) throw new Error("refresh failed");
+      const caps = await res.json();
+      state.capabilities = caps;
+      state.commands = caps.commands || [];
+      const t2i = state.commands.filter((c) => c.category === "text-to-image").length;
+      elMfluxMeta.textContent = `mflux v${caps.mflux_version} · ${t2i} text-to-image models`;
+      populateCommands(elCmdSelect.value);
+      showToast(`Discovered ${t2i} text-to-image models`);
+    } catch (err) {
+      showToast(`Refresh failed: ${err.message}`);
+    } finally {
+      elRefreshCapsBtn.disabled = false;
+      elRefreshCapsBtn.textContent = "↻ Refresh Models";
+    }
+  });
+
+  elForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const payload = buildRequestPayload();
+    if (!payload.prompt) {
+      showToast("Enter a prompt first");
+      elPromptInput.focus();
+      return;
+    }
+
+    elGenerateBtn.disabled = true;
+    try {
+      const res = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "Failed to start generation");
+        return;
+      }
+      state.jobs.set(data.id, data);
+      updateQueuePill();
+      renderActiveJob(data);
+      showToast(data.status === "queued" ? "Generation queued" : "Generation started");
+    } catch (err) {
+      showToast(`Request error: ${err.message}`);
+    } finally {
+      elGenerateBtn.disabled = false;
+    }
+  });
+
+  // Cmd/Ctrl+Enter submits from anywhere in form
+  elForm.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+      e.preventDefault();
+      elForm.requestSubmit();
+    }
+  });
+
+  elCancelJobBtn.addEventListener("click", async () => {
+    if (!state.activeJobId) return;
+    await fetch(`/api/jobs/${state.activeJobId}/cancel`, { method: "POST" });
+    showToast("Cancelling job...");
+  });
+
+  elStageImage.addEventListener("click", () => {
+    if (state.currentStageItem) openModal(state.currentStageItem);
+  });
+  elStageRemixBtn.addEventListener("click", () => applyRemix(state.currentStageItem));
+  elStageCopyCliBtn.addEventListener("click", () => {
+    if (state.currentStageItem?.cli_command) {
+      copyText(state.currentStageItem.cli_command, "CLI command copied");
+    }
+  });
+
+  elGallerySearch.addEventListener("input", renderGallery);
+
+  elModalClose.addEventListener("click", closeModal);
+  elModal.addEventListener("click", (e) => {
+    if (e.target === elModal) closeModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !elModal.hidden) closeModal();
+  });
+
+  elModalRemixBtn.addEventListener("click", () => applyRemix(state.modalItem));
+  elModalCopyCliBtn.addEventListener("click", () => {
+    if (state.modalItem?.cli_command) {
+      copyText(state.modalItem.cli_command, "CLI command copied");
+    }
+  });
+  elModalDeleteBtn.addEventListener("click", async () => {
+    if (!state.modalItem) return;
+    const id = state.modalItem.id;
+    const res = await fetch(`/api/gallery/${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (res.ok) {
+      state.gallery = state.gallery.filter((g) => g.id !== id);
+      renderGallery();
+      closeModal();
+      showToast("Image deleted");
+    } else {
+      showToast("Failed to delete image");
+    }
+  });
+
+  // Boot
+  loadInitialData()
+    .then(connectSSE)
+    .catch((err) => {
+      elMfluxMeta.textContent = `Startup error: ${err.message}`;
+      elSseStatus.className = "status-pill error";
+      elSseStatusText.textContent = "Offline";
+    });
+})();

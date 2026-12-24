@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>mflux studio</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">m</div>
+      <div>
+        <div class="brand-title">mflux studio</div>
+        <div class="brand-sub" id="mflux-meta">Connecting to local mflux...</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <div class="status-pill" id="sse-status">
+        <span class="dot"></span>
+        <span id="sse-status-text">Connecting</span>
+      </div>
+      <div class="status-pill" id="queue-pill" hidden>
+        <span id="queue-pill-text">0 queued</span>
+      </div>
+      <button class="btn btn-ghost btn-sm" id="refresh-caps-btn" title="Re-run mflux-capabilities discovery">
+        ↻ Refresh Models
+      </button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <!-- Left Sidebar: Controls -->
+    <aside class="sidebar">
+      <form id="gen-form" class="controls">
+        <section class="panel">
+          <div class="panel-header">
+            <label for="command-select">Model CLI</label>
+            <label class="inline-check">
+              <input type="checkbox" id="show-all-cmds" />
+              <span>All CLIs</span>
+            </label>
+          </div>
+          <select id="command-select" required></select>
+          <p class="hint" id="command-desc"></p>
+
+          <div class="field" id="variant-field">
+            <label for="variant-select">Model Variant</label>
+            <select id="variant-select"></select>
+          </div>
+
+          <div class="field" id="custom-model-field" hidden>
+            <label for="custom-model-input">HuggingFace Repo or Local Path</label>
+            <input
+              type="text"
+              id="custom-model-input"
+              placeholder="e.g. black-forest-labs/FLUX.2-klein-4B or /path/to/model"
+            />
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="field">
+            <label for="prompt-input">Prompt</label>
+            <textarea
+              id="prompt-input"
+              rows="4"
+              placeholder="Describe the image you want to generate..."
+              required
+            ></textarea>
+          </div>
+
+          <div class="field" id="neg-prompt-field" hidden>
+            <label for="neg-prompt-input">Negative Prompt</label>
+            <textarea
+              id="neg-prompt-input"
+              rows="2"
+              placeholder="What to avoid in the image..."
+            ></textarea>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <span>Resolution</span>
+            <span class="muted" id="aspect-label">1024 × 1024</span>
+          </div>
+          <div class="preset-chips" id="size-presets">
+            <button type="button" class="chip" data-w="512" data-h="512">512² Fast</button>
+            <button type="button" class="chip active" data-w="1024" data-h="1024">1:1</button>
+            <button type="button" class="chip" data-w="1024" data-h="768">4:3</button>
+            <button type="button" class="chip" data-w="768" data-h="1024">3:4</button>
+            <button type="button" class="chip" data-w="1280" data-h="720">16:9</button>
+            <button type="button" class="chip" data-w="720" data-h="1280">9:16</button>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="width-input">Width</label>
+              <input type="number" id="width-input" min="64" max="4096" step="16" value="1024" />
+            </div>
+            <div class="field">
+              <label for="height-input">Height</label>
+              <input type="number" id="height-input" min="64" max="4096" step="16" value="1024" />
+            </div>
+          </div>
+        </section>
+
+        <section class="panel">
+          <div class="grid-2">
+            <div class="field" id="steps-field">
+              <label for="steps-input">Steps</label>
+              <input type="number" id="steps-input" min="1" max="200" placeholder="Auto" />
+            </div>
+            <div class="field" id="quantize-field">
+              <label for="quantize-select">Quantize (-q)</label>
+              <select id="quantize-select">
+                <option value="auto">Auto (RAM)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="grid-2">
+            <div class="field" id="guidance-field">
+              <label for="guidance-input" id="guidance-label">Guidance</label>
+              <input type="number" id="guidance-input" step="0.1" min="0" max="30" placeholder="Auto" />
+            </div>
+            <div class="field" id="seed-field">
+              <label for="seed-input">Seed</label>
+              <div class="input-with-btn">
+                <input type="number" id="seed-input" placeholder="Random" />
+                <button type="button" class="icon-btn" id="random-seed-btn" title="Clear for random seed">🎲</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <details class="panel advanced-panel">
+          <summary>Advanced &amp; Memory Options</summary>
+          <div class="advanced-body">
+            <div class="toggle-grid">
+              <label class="toggle-item" id="opt-low-ram">
+                <input type="checkbox" id="low-ram-check" />
+                <span>Low RAM mode</span>
+              </label>
+              <label class="toggle-item" id="opt-vae-tiling">
+                <input type="checkbox" id="vae-tiling-check" />
+                <span>VAE tiling</span>
+              </label>
+              <label class="toggle-item" id="opt-small-te">
+                <input type="checkbox" id="small-te-check" />
+                <span>Small text encoder</span>
+              </label>
+              <label class="toggle-item" id="opt-ssd-stream">
+                <input type="checkbox" id="ssd-stream-check" />
+                <span>SSD stream</span>
+              </label>
+            </div>
+
+            <div class="grid-2">
+              <div class="field" id="opt-scheduler">
+                <label for="scheduler-input">Scheduler</label>
+                <input type="text" id="scheduler-input" placeholder="default" />
+              </div>
+              <div class="field" id="opt-precision">
+                <label for="precision-select">Compute Precision</label>
+                <select id="precision-select">
+                  <option value="">Default</option>
+                  <option value="float16">float16</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="field" id="opt-cache-limit">
+                <label for="cache-limit-input">MLX Cache Limit (GB)</label>
+                <input type="number" id="cache-limit-input" step="1" min="1" placeholder="Default" />
+              </div>
+              <div class="field" id="opt-step-cache">
+                <label for="step-cache-input">Step Cache Ratio</label>
+                <input type="number" id="step-cache-input" step="0.05" min="0" max="1" placeholder="Off" />
+              </div>
+            </div>
+
+            <div class="field" id="opt-base-model">
+              <label for="base-model-input">Base Model Override</label>
+              <input type="text" id="base-model-input" placeholder="Optional (for custom repos)" />
+            </div>
+
+            <div class="field">
+              <label for="extra-args-input">Extra CLI Args</label>
+              <input type="text" id="extra-args-input" placeholder="e.g. --vae-full-precision" />
+            </div>
+          </div>
+        </details>
+
+        <section class="panel cli-preview-panel">
+          <div class="panel-header">
+            <span>CLI Preview</span>
+            <button type="button" class="btn btn-ghost btn-xs" id="copy-cli-preview-btn">Copy</button>
+          </div>
+          <code id="cli-preview"></code>
+        </section>
+
+        <div class="submit-bar">
+          <button type="submit" class="btn btn-primary btn-lg" id="generate-btn">
+            <span>Generate Image</span>
+            <kbd>⌘↵</kbd>
+          </button>
+        </div>
+      </form>
+    </aside>
+
+    <!-- Right Workspace: Stage + Gallery -->
+    <section class="workspace">
+      <div class="stage-card">
+        <div class="stage-header">
+          <div class="stage-title-row">
+            <span class="badge" id="stage-status-badge">Ready</span>
+            <span class="stage-subtitle" id="stage-subtitle">Pick a model and prompt to start generating</span>
+          </div>
+          <div class="stage-controls">
+            <span class="timer" id="stage-timer" hidden>0.0s</span>
+            <button type="button" class="btn btn-danger btn-sm" id="cancel-job-btn" hidden>Cancel</button>
+          </div>
+        </div>
+
+        <div class="progress-wrap" id="progress-wrap" hidden>
+          <div class="progress-track">
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+          <div class="progress-meta">
+            <span id="progress-stage">Starting...</span>
+            <span id="progress-pct">0%</span>
+          </div>
+        </div>
+
+        <div class="preview-canvas" id="preview-canvas">
+          <div class="empty-stage" id="empty-stage">
+            <div class="empty-icon">✦</div>
+            <p>Your generated image will appear here</p>
+            <span class="muted">Models auto-discovered from local <code>mflux</code></span>
+          </div>
+          <img id="stage-image" alt="Generated image preview" hidden />
+        </div>
+
+        <div class="stage-footer" id="stage-footer" hidden>
+          <div class="stage-meta-pills" id="stage-meta-pills"></div>
+          <div class="stage-actions">
+            <button type="button" class="btn btn-ghost btn-sm" id="stage-remix-btn">Remix</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="stage-copy-cli-btn">Copy CLI</button>
+            <a class="btn btn-secondary btn-sm" id="stage-download-btn" download>Download PNG</a>
+          </div>
+        </div>
+
+        <details class="logs-drawer" id="logs-drawer">
+          <summary>
+            <span>Live Output Logs</span>
+            <span class="muted" id="logs-count">0 lines</span>
+          </summary>
+          <pre class="logs-output" id="logs-output"></pre>
+        </details>
+      </div>
+
+      <section class="gallery-section">
+        <div class="gallery-header">
+          <div class="gallery-title-group">
+            <h2>History Gallery</h2>
+            <span class="badge badge-muted" id="gallery-count">0</span>
+          </div>
+          <input
+            type="search"
+            id="gallery-search"
+            class="search-input"
+            placeholder="Filter by prompt, model, or seed..."
+          />
+        </div>
+
+        <div class="gallery-grid" id="gallery-grid"></div>
+        <div class="empty-gallery" id="empty-gallery" hidden>
+          No generated images yet. Run your first generation above!
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <!-- Lightbox Modal -->
+  <div class="modal-backdrop" id="lightbox-modal" hidden>
+    <div class="modal-dialog">
+      <button type="button" class="modal-close" id="modal-close-btn" aria-label="Close">×</button>
+      <div class="modal-body">
+        <div class="modal-image-wrap">
+          <img id="modal-image" alt="Full resolution preview" />
+        </div>
+        <div class="modal-details">
+          <div class="modal-label">Prompt</div>
+          <p class="modal-prompt" id="modal-prompt"></p>
+
+          <div id="modal-neg-wrap" hidden>
+            <div class="modal-label">Negative Prompt</div>
+            <p class="modal-prompt muted" id="modal-neg-prompt"></p>
+          </div>
+
+          <div class="modal-label">Parameters</div>
+          <dl class="meta-grid" id="modal-meta-grid"></dl>
+
+          <div class="modal-label">CLI Command</div>
+          <pre class="modal-cli" id="modal-cli"></pre>
+
+          <div class="modal-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="modal-remix-btn">Remix Settings</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="modal-copy-cli-btn">Copy CLI</button>
+            <a class="btn btn-secondary btn-sm" id="modal-download-btn" download>Download</a>
+            <button type="button" class="btn btn-danger btn-sm" id="modal-delete-btn">Delete</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
