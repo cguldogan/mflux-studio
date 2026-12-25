@@ -1,6 +1,6 @@
 {
   "name": "mflux-studio",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Local Electron + Rust desktop studio for generating images with mflux on Apple Silicon",
   "main": "electron/main.js",
   "license": "MIT",

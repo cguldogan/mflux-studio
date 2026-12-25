@@ -95,9 +95,9 @@ jobs:
       - name: Run Rust tests
         run: cargo test
 
-      - name: Check Electron JavaScript syntax
+      - name: Check JavaScript syntax
         run: |
-          for file in electron/*.js; do
+          for file in electron/*.js web/*.js; do
             echo "Checking $file"
             node --check "$file"
           done

@@ -10,6 +10,7 @@
     gallery: [],
     currentStageItem: null,
     modalItem: null,
+    editingProjectId: null,
     timerHandle: null,
     activeStartedAt: null,
   };
@@ -84,8 +85,13 @@
   const elProgressFill = $("progress-fill");
   const elProgressStage = $("progress-stage");
   const elProgressPct = $("progress-pct");
+  const elPreviewCanvas = $("preview-canvas");
   const elEmptyStage = $("empty-stage");
   const elStageImage = $("stage-image");
+  const elStageLoadingOverlay = $("stage-loading-overlay");
+  const elStageLoadingStage = $("stage-loading-stage");
+  const elStageLoadingPct = $("stage-loading-pct");
+  const elStageLoadingElapsed = $("stage-loading-elapsed");
   const elStageFooter = $("stage-footer");
   const elStageMetaPills = $("stage-meta-pills");
   const elStageRemixBtn = $("stage-remix-btn");
@@ -104,6 +110,9 @@
 
   const elModal = $("lightbox-modal");
   const elModalClose = $("modal-close-btn");
+  const elModalPrevBtn = $("modal-prev-btn");
+  const elModalNextBtn = $("modal-next-btn");
+  const elModalNavCounter = $("modal-nav-counter");
   const elModalImage = $("modal-image");
   const elModalPrompt = $("modal-prompt");
   const elModalNegWrap = $("modal-neg-wrap");
@@ -118,7 +127,41 @@
   const elModalDownloadBtn = $("modal-download-btn");
   const elModalDeleteBtn = $("modal-delete-btn");
 
+  const elConfirmModal = $("confirm-modal");
+  const elConfirmTitle = $("confirm-title");
+  const elConfirmMessage = $("confirm-message");
+  const elConfirmCancelBtn = $("confirm-cancel-btn");
+  const elConfirmOkBtn = $("confirm-ok-btn");
+
   const elToast = $("toast");
+
+  let confirmResolver = null;
+  function resolveConfirm(result) {
+    if (!confirmResolver) return;
+    const resolve = confirmResolver;
+    confirmResolver = null;
+    elConfirmModal.hidden = true;
+    resolve(result);
+  }
+
+  function showConfirm({ title = "Confirm", message = "", confirmText = "Confirm", cancelText = "Cancel" } = {}) {
+    if (confirmResolver) resolveConfirm(false);
+    elConfirmTitle.textContent = title;
+    elConfirmMessage.textContent = message;
+    elConfirmOkBtn.textContent = confirmText;
+    elConfirmCancelBtn.textContent = cancelText;
+    elConfirmModal.hidden = false;
+    requestAnimationFrame(() => elConfirmCancelBtn.focus());
+    return new Promise((resolve) => {
+      confirmResolver = resolve;
+    });
+  }
+
+  elConfirmCancelBtn.addEventListener("click", () => resolveConfirm(false));
+  elConfirmOkBtn.addEventListener("click", () => resolveConfirm(true));
+  elConfirmModal.addEventListener("click", (e) => {
+    if (e.target === elConfirmModal) resolveConfirm(false);
+  });
 
   let toastTimer = null;
   function showToast(msg) {
@@ -240,6 +283,96 @@
       const row = document.createElement("div");
       row.className = "project-row" + (p.id === state.activeProjectId ? " active" : "");
 
+      const isEditing = state.editingProjectId === p.id;
+
+      if (isEditing) {
+        const info = document.createElement("div");
+        info.className = "project-row-info";
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "project-rename-input";
+        input.maxLength = 64;
+        input.value = p.name;
+        input.setAttribute("aria-label", `Rename ${p.name}`);
+        info.appendChild(input);
+
+        const actions = document.createElement("div");
+        actions.className = "project-row-actions";
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "btn btn-primary btn-xs";
+        saveBtn.textContent = "Save";
+
+        const cancelBtn = document.createElement("button");
+        cancelBtn.type = "button";
+        cancelBtn.className = "btn btn-ghost btn-xs";
+        cancelBtn.textContent = "Cancel";
+
+        const commitRename = async () => {
+          const nextName = input.value.trim();
+          if (!nextName) {
+            showToast("Project name cannot be empty");
+            input.focus();
+            return;
+          }
+          if (nextName === p.name) {
+            state.editingProjectId = null;
+            renderProjectsModalList();
+            return;
+          }
+          saveBtn.disabled = true;
+          cancelBtn.disabled = true;
+          const res = await fetch(`/api/projects/${encodeURIComponent(p.id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: nextName }),
+          });
+          if (res.ok) {
+            state.editingProjectId = null;
+            await refreshProjects();
+            renderProjectsModalList();
+            showToast("Project renamed");
+          } else {
+            const err = await res.json().catch(() => ({}));
+            showToast(err.error || "Rename failed");
+            saveBtn.disabled = false;
+            cancelBtn.disabled = false;
+            input.focus();
+          }
+        };
+
+        const cancelRename = () => {
+          state.editingProjectId = null;
+          renderProjectsModalList();
+        };
+
+        saveBtn.addEventListener("click", commitRename);
+        cancelBtn.addEventListener("click", cancelRename);
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            commitRename();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelRename();
+          }
+        });
+
+        actions.appendChild(saveBtn);
+        actions.appendChild(cancelBtn);
+        row.appendChild(info);
+        row.appendChild(actions);
+        elProjectsList.appendChild(row);
+        requestAnimationFrame(() => {
+          input.focus();
+          input.select();
+        });
+        continue;
+      }
+
       const info = document.createElement("div");
       info.className = "project-row-info";
       info.innerHTML = `
@@ -247,6 +380,7 @@
         <div class="project-row-meta">${p.image_count} image${p.image_count === 1 ? "" : "s"} · ${escapeHtml(p.id)}</div>
       `;
       info.addEventListener("click", async () => {
+        state.editingProjectId = null;
         await switchProject(p.id);
         elProjectsModal.hidden = true;
       });
@@ -260,6 +394,7 @@
         openBtn.className = "btn btn-ghost btn-xs";
         openBtn.textContent = "Open";
         openBtn.addEventListener("click", async () => {
+          state.editingProjectId = null;
           await switchProject(p.id);
           elProjectsModal.hidden = true;
         });
@@ -271,22 +406,9 @@
         renameBtn.type = "button";
         renameBtn.className = "btn btn-ghost btn-xs";
         renameBtn.textContent = "Rename";
-        renameBtn.addEventListener("click", async () => {
-          const nextName = window.prompt("Rename project:", p.name);
-          if (!nextName || !nextName.trim() || nextName.trim() === p.name) return;
-          const res = await fetch(`/api/projects/${encodeURIComponent(p.id)}`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: nextName.trim() }),
-          });
-          if (res.ok) {
-            await refreshProjects();
-            renderProjectsModalList();
-            showToast("Project renamed");
-          } else {
-            const err = await res.json().catch(() => ({}));
-            showToast(err.error || "Rename failed");
-          }
+        renameBtn.addEventListener("click", () => {
+          state.editingProjectId = p.id;
+          renderProjectsModalList();
         });
         actions.appendChild(renameBtn);
       }
@@ -306,11 +428,15 @@
         delBtn.className = "btn btn-danger btn-xs";
         delBtn.textContent = "Delete";
         delBtn.addEventListener("click", async () => {
-          if (!window.confirm(`Delete project "${p.name}" and all ${p.image_count} image(s) inside it?`)) {
-            return;
-          }
+          const confirmed = await showConfirm({
+            title: "Delete Project",
+            message: `Delete project "${p.name}" and all ${p.image_count} image(s) inside it? This cannot be undone.`,
+            confirmText: "Delete Project",
+          });
+          if (!confirmed) return;
           const res = await fetch(`/api/projects/${encodeURIComponent(p.id)}`, { method: "DELETE" });
           if (res.ok) {
+            state.editingProjectId = null;
             if (state.activeProjectId === p.id) {
               state.activeProjectId = "default";
             }
@@ -342,8 +468,26 @@
     renderProjectSelector();
   }
 
+  function setStageLoadingOverlay(visible, { stageText = "", pctText = "", elapsedText = null } = {}) {
+    elPreviewCanvas.classList.toggle("is-generating", visible);
+    elStageLoadingOverlay.hidden = !visible;
+    if (!visible) return;
+    if (stageText) elStageLoadingStage.textContent = stageText;
+    if (pctText) {
+      elStageLoadingPct.textContent = pctText;
+      elStageLoadingPct.hidden = false;
+    } else {
+      elStageLoadingPct.hidden = true;
+    }
+    if (elapsedText != null) {
+      elStageLoadingElapsed.textContent = elapsedText;
+      elStageLoadingElapsed.hidden = !elapsedText;
+    }
+  }
+
   function resetStageToEmpty() {
     state.currentStageItem = null;
+    setStageLoadingOverlay(false);
     elStageImage.hidden = true;
     elStageImage.removeAttribute("src");
     elEmptyStage.hidden = false;
@@ -357,6 +501,7 @@
     elStageTimer.hidden = true;
     elCancelJobBtn.hidden = true;
     elProgressWrap.hidden = true;
+    syncStagedCardHighlight();
   }
 
   async function loadProjectGallery(projectId) {
@@ -373,8 +518,12 @@
         (j.project_id || "default") === projectId
     );
     if (runningInProject) {
+      if (state.gallery.length > 0 && state.currentStageItem?.project_id !== projectId) {
+        showStageImage(state.gallery[0]);
+      }
       renderActiveJob(runningInProject);
     } else if (state.gallery.length > 0) {
+      setStageLoadingOverlay(false);
       elProgressWrap.hidden = true;
       elCancelJobBtn.hidden = true;
       stopTimer(state.gallery[0].duration_secs);
@@ -399,9 +548,12 @@
   }
 
   async function handleClearProject(projectId, projectName) {
-    if (!window.confirm(`Delete ALL images in "${projectName}"? This cannot be undone.`)) {
-      return;
-    }
+    const confirmed = await showConfirm({
+      title: "Clear Project",
+      message: `Delete ALL images in "${projectName}"? This cannot be undone.`,
+      confirmText: "Clear Images",
+    });
+    if (!confirmed) return;
     const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/images`, {
       method: "DELETE",
     });
@@ -467,8 +619,9 @@
     for (const c of choices) {
       const opt = document.createElement("option");
       opt.value = c;
+      const shortLabel = /^\d+$/.test(c) ? `${c}-bit` : c;
       const baseLabel = /^\d+$/.test(c) ? `${c}-bit (-q ${c})` : c === "none" ? "none (upstream)" : c;
-      opt.textContent = cachedQuants.has(c) ? `● ${baseLabel} (cached)` : baseLabel;
+      opt.textContent = cachedQuants.has(c) ? `● ${shortLabel} · cached` : baseLabel;
       elQuantizeSelect.appendChild(opt);
     }
 
@@ -692,7 +845,12 @@
     elStageTimer.hidden = false;
     const tick = () => {
       const secs = Math.max(0, (Date.now() - state.activeStartedAt) / 1000);
-      elStageTimer.textContent = `${secs.toFixed(1)}s`;
+      const formatted = `${secs.toFixed(1)}s`;
+      elStageTimer.textContent = formatted;
+      if (!elStageLoadingOverlay.hidden) {
+        elStageLoadingElapsed.textContent = formatted;
+        elStageLoadingElapsed.hidden = false;
+      }
     };
     tick();
     state.timerHandle = setInterval(tick, 100);
@@ -732,26 +890,40 @@
       elCancelJobBtn.hidden = false;
       stopTimer();
       elStageTimer.hidden = true;
+      setStageLoadingOverlay(true, {
+        stageText: "Waiting in queue...",
+        pctText: "",
+        elapsedText: "",
+      });
     } else if (job.status === "running") {
       elStageBadge.textContent = "Generating";
       elStageBadge.classList.add("badge-running");
       elProgressWrap.hidden = false;
       elCancelJobBtn.hidden = false;
-      elProgressStage.textContent = job.stage || "Running...";
+      const stageText = job.stage || "Running...";
+      elProgressStage.textContent = stageText;
+      let pctText = "";
       if (job.progress_pct != null) {
         elProgressFill.classList.remove("indeterminate");
         elProgressFill.style.width = `${job.progress_pct}%`;
-        elProgressPct.textContent =
+        pctText =
           job.step != null && job.total_steps != null
             ? `${job.step}/${job.total_steps} (${Math.round(job.progress_pct)}%)`
             : `${Math.round(job.progress_pct)}%`;
+        elProgressPct.textContent = pctText;
       } else {
         elProgressFill.classList.add("indeterminate");
         elProgressFill.style.width = "";
         elProgressPct.textContent = "";
       }
+      setStageLoadingOverlay(true, {
+        stageText,
+        pctText,
+        elapsedText: elStageTimer.hidden ? "0.0s" : elStageTimer.textContent,
+      });
       if (!state.timerHandle) startTimer(job.started_at);
     } else if (job.status === "completed") {
+      setStageLoadingOverlay(false);
       elStageBadge.textContent = "Done";
       elStageBadge.classList.add("badge-success");
       elProgressWrap.hidden = true;
@@ -762,6 +934,7 @@
           id: job.id,
           filename: job.output_filename,
           image_url: job.image_url,
+          project_id: job.project_id || state.activeProjectId,
           command: job.request.command,
           model: job.request.model,
           prompt: job.request.prompt,
@@ -778,6 +951,7 @@
         });
       }
     } else if (job.status === "failed") {
+      setStageLoadingOverlay(false);
       elStageBadge.textContent = "Failed";
       elStageBadge.classList.add("badge-error");
       elProgressWrap.hidden = true;
@@ -786,6 +960,7 @@
       elStageSubtitle.textContent = job.error || "Generation failed";
       elLogsDrawer.open = true;
     } else if (job.status === "cancelled") {
+      setStageLoadingOverlay(false);
       elStageBadge.textContent = "Cancelled";
       elStageBadge.classList.add("badge-muted");
       elProgressWrap.hidden = true;
@@ -814,6 +989,14 @@
       .join("");
     elStageDownloadBtn.href = item.image_url;
     elStageDownloadBtn.download = item.filename || "mflux-image.png";
+    syncStagedCardHighlight();
+  }
+
+  function syncStagedCardHighlight() {
+    const stagedId = state.currentStageItem?.id || null;
+    for (const card of elGalleryGrid.querySelectorAll(".gallery-card")) {
+      card.classList.toggle("is-staged", Boolean(stagedId && card.dataset.id === stagedId));
+    }
   }
 
   function escapeHtml(str) {
@@ -824,9 +1007,21 @@
       .replace(/"/g, "&quot;");
   }
 
+  function getFilteredGallery() {
+    const query = elGallerySearch.value.trim().toLowerCase();
+    return state.gallery.filter((item) => {
+      if (!query) return true;
+      const hay = `${item.prompt} ${item.model || ""} ${item.command} ${item.seed ?? ""}`.toLowerCase();
+      return hay.includes(query);
+    });
+  }
+
   function createGalleryCard(item) {
     const card = document.createElement("article");
     card.className = "gallery-card";
+    if (state.currentStageItem?.id === item.id) {
+      card.classList.add("is-staged");
+    }
     card.dataset.id = item.id;
     const modelLabel = item.model || item.command.replace(/^mflux-generate-?/, "");
     const dur = item.duration_secs != null ? `${item.duration_secs.toFixed(1)}s` : "";
@@ -834,6 +1029,10 @@
     card.innerHTML = `
       <div class="gallery-thumb">
         <img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(item.prompt)}" loading="lazy" decoding="async" />
+        <div class="gallery-card-actions">
+          <button type="button" class="gallery-action-pill" data-action="remix" title="Load settings into composer">Remix</button>
+          <button type="button" class="gallery-action-pill" data-action="stage" title="Display on main stage">Stage</button>
+        </div>
       </div>
       <div class="gallery-card-info">
         <div class="gallery-card-prompt">${escapeHtml(item.prompt)}</div>
@@ -843,17 +1042,37 @@
         </div>
       </div>
     `;
+    const img = card.querySelector(".gallery-thumb img");
+    if (img.complete) {
+      img.classList.add("is-loaded");
+    } else {
+      img.addEventListener("load", () => img.classList.add("is-loaded"), { once: true });
+      img.addEventListener("error", () => img.classList.add("is-loaded"), { once: true });
+    }
+
+    card.querySelector('[data-action="remix"]').addEventListener("click", (e) => {
+      e.stopPropagation();
+      applyRemix(item);
+    });
+    card.querySelector('[data-action="stage"]').addEventListener("click", (e) => {
+      e.stopPropagation();
+      showStageImage(item);
+      if (!elPreviewCanvas.classList.contains("is-generating")) {
+        elStageBadge.className = "badge";
+        elStageBadge.textContent = "Preview";
+        elStageSubtitle.textContent = `${item.model || item.command} — ${item.prompt}`;
+        stopTimer(item.duration_secs);
+      }
+      showToast("Displayed on stage");
+    });
+
     card.addEventListener("click", () => openModal(item));
     return card;
   }
 
   function renderGallery() {
-    const query = elGallerySearch.value.trim().toLowerCase();
-    const filtered = state.gallery.filter((item) => {
-      if (!query) return true;
-      const hay = `${item.prompt} ${item.model || ""} ${item.command} ${item.seed ?? ""}`.toLowerCase();
-      return hay.includes(query);
-    });
+    const query = elGallerySearch.value.trim();
+    const filtered = getFilteredGallery();
 
     elGalleryCount.textContent = String(state.gallery.length);
     elClearProjectBtn.hidden = state.gallery.length === 0;
@@ -868,6 +1087,43 @@
       elEmptyGallery.textContent = query
         ? "No images match your filter in this project."
         : `No images in "${active ? active.name : "this project"}" yet. Generate one above!`;
+    }
+    if (!elModal.hidden && state.modalItem) {
+      updateModalNav();
+    }
+  }
+
+  function updateModalNav() {
+    if (!state.modalItem) {
+      elModalPrevBtn.hidden = true;
+      elModalNextBtn.hidden = true;
+      elModalNavCounter.hidden = true;
+      return;
+    }
+    const list = getFilteredGallery();
+    const idx = list.findIndex((g) => g.id === state.modalItem.id);
+    if (idx === -1 || list.length <= 1) {
+      elModalPrevBtn.hidden = true;
+      elModalNextBtn.hidden = true;
+      elModalNavCounter.hidden = true;
+      return;
+    }
+    elModalPrevBtn.hidden = false;
+    elModalNextBtn.hidden = false;
+    elModalNavCounter.hidden = false;
+    elModalPrevBtn.disabled = idx <= 0;
+    elModalNextBtn.disabled = idx >= list.length - 1;
+    elModalNavCounter.textContent = `${idx + 1} / ${list.length}`;
+  }
+
+  function navigateModal(delta) {
+    if (!state.modalItem) return;
+    const list = getFilteredGallery();
+    const idx = list.findIndex((g) => g.id === state.modalItem.id);
+    if (idx === -1) return;
+    const nextIdx = idx + delta;
+    if (nextIdx >= 0 && nextIdx < list.length) {
+      openModal(list[nextIdx]);
     }
   }
 
@@ -920,6 +1176,7 @@
     }
 
     elModal.hidden = false;
+    updateModalNav();
   }
 
   function closeModal() {
@@ -1061,9 +1318,8 @@
         state.jobs.set(job.id, job);
         updateQueuePill();
         if (
-          !state.activeJobId ||
-          state.activeJobId === job.id ||
-          job.status === "running"
+          (job.project_id || "default") === state.activeProjectId &&
+          (!state.activeJobId || state.activeJobId === job.id || job.status === "running")
         ) {
           renderActiveJob(job);
         }
@@ -1094,11 +1350,19 @@
           job.total_steps = msg.total_steps;
           job.progress_pct = msg.pct;
           job.stage = msg.stage;
-          if (state.activeJobId === msg.job_id) {
+          if (
+            state.activeJobId === msg.job_id &&
+            (job.project_id || "default") === state.activeProjectId
+          ) {
+            const pctText = `${msg.step}/${msg.total_steps} (${Math.round(msg.pct)}%)`;
             elProgressFill.classList.remove("indeterminate");
             elProgressFill.style.width = `${msg.pct}%`;
             elProgressStage.textContent = msg.stage;
-            elProgressPct.textContent = `${msg.step}/${msg.total_steps} (${Math.round(msg.pct)}%)`;
+            elProgressPct.textContent = pctText;
+            setStageLoadingOverlay(true, {
+              stageText: msg.stage,
+              pctText,
+            });
           }
         }
       } else if (msg.type === "gallery_updated") {
@@ -1170,7 +1434,7 @@
 
   elRefreshCapsBtn.addEventListener("click", async () => {
     elRefreshCapsBtn.disabled = true;
-    elRefreshCapsBtn.textContent = "↻ Refreshing...";
+    elRefreshCapsBtn.textContent = "↻ Syncing...";
     try {
       const res = await fetch("/api/capabilities/refresh", { method: "POST" });
       if (!res.ok) throw new Error("refresh failed");
@@ -1185,7 +1449,7 @@
       showToast(`Refresh failed: ${err.message}`);
     } finally {
       elRefreshCapsBtn.disabled = false;
-      elRefreshCapsBtn.textContent = "↻ Refresh Models";
+      elRefreshCapsBtn.textContent = "↻ Refresh";
     }
   });
 
@@ -1250,6 +1514,7 @@
   });
 
   function openProjectsModal(focusInput = false) {
+    state.editingProjectId = null;
     renderProjectsModalList();
     elProjectsModal.hidden = false;
     if (focusInput) {
@@ -1261,10 +1526,14 @@
   elNewProjectBtn.addEventListener("click", () => openProjectsModal(true));
   elManageProjectsBtn.addEventListener("click", () => openProjectsModal(false));
   elProjectsCloseBtn.addEventListener("click", () => {
+    state.editingProjectId = null;
     elProjectsModal.hidden = true;
   });
   elProjectsModal.addEventListener("click", (e) => {
-    if (e.target === elProjectsModal) elProjectsModal.hidden = true;
+    if (e.target === elProjectsModal) {
+      state.editingProjectId = null;
+      elProjectsModal.hidden = true;
+    }
   });
 
   elCreateProjectForm.addEventListener("submit", async (e) => {
@@ -1300,13 +1569,44 @@
   });
 
   elModalClose.addEventListener("click", closeModal);
+  elModalPrevBtn.addEventListener("click", () => navigateModal(-1));
+  elModalNextBtn.addEventListener("click", () => navigateModal(1));
   elModal.addEventListener("click", (e) => {
     if (e.target === elModal) closeModal();
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      if (!elModal.hidden) closeModal();
-      if (!elProjectsModal.hidden) elProjectsModal.hidden = true;
+      if (!elConfirmModal.hidden) {
+        resolveConfirm(false);
+        return;
+      }
+      if (!elModal.hidden) {
+        closeModal();
+        return;
+      }
+      if (!elProjectsModal.hidden) {
+        state.editingProjectId = null;
+        elProjectsModal.hidden = true;
+      }
+      return;
+    }
+
+    if (!elModal.hidden && elConfirmModal.hidden) {
+      const activeEl = document.activeElement;
+      const inEditable =
+        activeEl &&
+        (activeEl.tagName === "INPUT" ||
+          activeEl.tagName === "TEXTAREA" ||
+          activeEl.tagName === "SELECT" ||
+          activeEl.isContentEditable);
+      if (inEditable) return;
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        navigateModal(-1);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        navigateModal(1);
+      }
     }
   });
 

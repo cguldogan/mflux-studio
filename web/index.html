@@ -11,7 +11,7 @@
   <header class="topbar">
     <div class="brand">
       <img src="/favicon.png" alt="mflux studio" class="brand-mark" />
-      <div>
+      <div class="brand-text">
         <div class="brand-title">mflux studio</div>
         <div class="brand-sub" id="mflux-meta">Connecting to local mflux...</div>
       </div>
@@ -29,9 +29,6 @@
       <div class="status-pill" id="queue-pill" hidden>
         <span id="queue-pill-text">0 queued</span>
       </div>
-      <button class="btn btn-ghost btn-sm" id="refresh-caps-btn" title="Re-run mflux-capabilities discovery">
-        ↻ Refresh Models
-      </button>
       <button class="btn btn-ghost btn-sm desktop-only" id="desktop-outputs-btn" hidden title="Open outputs folder in Finder">
         Outputs
       </button>
@@ -51,10 +48,15 @@
         <section class="panel">
           <div class="panel-header">
             <label for="command-select">Model CLI</label>
-            <label class="inline-check">
-              <input type="checkbox" id="show-all-cmds" />
-              <span>All CLIs</span>
-            </label>
+            <div class="panel-header-actions">
+              <label class="inline-check">
+                <input type="checkbox" id="show-all-cmds" />
+                <span>All CLIs</span>
+              </label>
+              <button type="button" class="btn btn-ghost btn-xs refresh-caps-btn" id="refresh-caps-btn" title="Re-run mflux-capabilities discovery">
+                ↻ Refresh
+              </button>
+            </div>
           </div>
           <select id="command-select" required></select>
           <p class="hint" id="command-desc"></p>
@@ -261,6 +263,16 @@
             <span class="muted">Models auto-discovered from local <code>mflux</code></span>
           </div>
           <img id="stage-image" alt="Generated image preview" hidden />
+          <div class="stage-loading-overlay" id="stage-loading-overlay" hidden>
+            <div class="stage-loading-card">
+              <div class="stage-spinner" aria-hidden="true"></div>
+              <div class="stage-loading-stage" id="stage-loading-stage">Starting...</div>
+              <div class="stage-loading-meta">
+                <span id="stage-loading-pct" hidden></span>
+                <span id="stage-loading-elapsed" hidden>0.0s</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="stage-footer" id="stage-footer" hidden>
@@ -314,7 +326,10 @@
       <button type="button" class="modal-close" id="modal-close-btn" aria-label="Close">×</button>
       <div class="modal-body">
         <div class="modal-image-wrap">
+          <button type="button" class="modal-nav-btn modal-nav-prev" id="modal-prev-btn" aria-label="Previous image" title="Previous (←)" hidden>‹</button>
           <img id="modal-image" alt="Full resolution preview" />
+          <button type="button" class="modal-nav-btn modal-nav-next" id="modal-next-btn" aria-label="Next image" title="Next (→)" hidden>›</button>
+          <div class="modal-nav-counter" id="modal-nav-counter" hidden>1 / 1</div>
         </div>
         <div class="modal-details">
           <div class="modal-label">Prompt</div>
@@ -419,6 +434,20 @@
           <button type="button" class="btn btn-primary btn-sm" id="cfg-save-restart-btn">Save &amp; Restart Server</button>
           <button type="button" class="btn btn-secondary btn-sm" id="cfg-save-btn">Save</button>
           <button type="button" class="btn btn-ghost btn-sm" id="cfg-open-browser-btn">Open in Browser</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Reusable Confirmation Modal -->
+  <div class="modal-backdrop modal-backdrop-confirm" id="confirm-modal" hidden role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <div class="modal-dialog modal-dialog-xs">
+      <div class="confirm-modal-body">
+        <h3 id="confirm-title">Confirm</h3>
+        <p class="confirm-message" id="confirm-message"></p>
+        <div class="confirm-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="confirm-cancel-btn">Cancel</button>
+          <button type="button" class="btn btn-danger btn-sm" id="confirm-ok-btn">Confirm</button>
         </div>
       </div>
     </div>
