@@ -29,6 +29,9 @@
       <div class="status-pill" id="queue-pill" hidden>
         <span id="queue-pill-text">0 queued</span>
       </div>
+      <button type="button" class="btn btn-danger btn-xs" id="cancel-all-btn" hidden title="Cancel all running and queued generations">
+        Cancel All
+      </button>
       <button class="btn btn-ghost btn-sm desktop-only" id="desktop-outputs-btn" hidden title="Open outputs folder in Finder">
         Outputs
       </button>
@@ -228,6 +231,10 @@
             <span>Generate Image</span>
             <kbd>⌘↵</kbd>
           </button>
+          <button type="button" class="btn btn-secondary btn-run-all" id="run-all-cached-btn" hidden title="Run this prompt sequentially across all locally cached models">
+            <span>⚡ Run All Cached</span>
+            <span class="badge badge-muted" id="run-all-cached-count">0</span>
+          </button>
         </div>
       </form>
     </aside>
@@ -357,6 +364,51 @@
             <a class="btn btn-secondary btn-sm" id="modal-download-btn" download>Download</a>
             <button type="button" class="btn btn-danger btn-sm" id="modal-delete-btn">Delete</button>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Run Across All Cached Models Modal -->
+  <div class="modal-backdrop" id="compare-modal" hidden>
+    <div class="modal-dialog modal-dialog-sm">
+      <button type="button" class="modal-close" id="compare-close-btn" aria-label="Close">×</button>
+      <div class="settings-modal-body">
+        <h2>Run Across Cached Models</h2>
+        <p class="hint">Queue your current prompt across locally downloaded models (runs sequentially in a single-flight queue).</p>
+
+        <div class="compare-prompt-preview" id="compare-prompt-preview"></div>
+
+        <div class="compare-toolbar">
+          <div class="compare-quick-btns">
+            <button type="button" class="btn btn-ghost btn-xs" id="compare-select-all">All</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="compare-select-fast">Fast / Turbo</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="compare-select-none">None</button>
+          </div>
+          <span class="muted" id="compare-selected-count">0 selected</span>
+        </div>
+
+        <div class="compare-model-list" id="compare-model-list"></div>
+
+        <div class="settings-toggles">
+          <label class="toggle-item">
+            <input type="checkbox" id="compare-shared-seed" checked />
+            <span>Use the same seed across all selected models (for A/B comparison)</span>
+          </label>
+          <label class="toggle-item">
+            <input type="checkbox" id="compare-new-project" />
+            <span>Create a dedicated project workspace for this run</span>
+          </label>
+        </div>
+
+        <div class="field" id="compare-project-name-field" hidden>
+          <label for="compare-project-name">New Project Name</label>
+          <input type="text" id="compare-project-name" maxlength="64" placeholder="e.g. Compare: Red Fox" />
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="compare-run-btn">Run on 0 Models</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="compare-cancel-btn">Cancel</button>
         </div>
       </div>
     </div>

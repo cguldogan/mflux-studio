@@ -46,6 +46,11 @@ struct MoveItemBody {
     target_project: String,
 }
 
+#[derive(Deserialize)]
+struct BatchGenerateBody {
+    requests: Vec<GenerateRequest>,
+}
+
 pub fn create_router(manager: JobManager) -> Router {
     Router::new()
         // Static UI assets
@@ -65,7 +70,9 @@ pub fn create_router(manager: JobManager) -> Router {
         )
         .route("/api/projects/{id}/images", delete(clear_project))
         .route("/api/generate", post(submit_generation))
+        .route("/api/generate/batch", post(submit_batch_generation))
         .route("/api/jobs", get(list_jobs))
+        .route("/api/jobs/cancel-all", post(cancel_all_jobs))
         .route("/api/jobs/{id}", get(get_job))
         .route("/api/jobs/{id}/cancel", post(cancel_job))
         .route("/api/events", get(sse_events))
@@ -189,6 +196,61 @@ async fn submit_generation(
     match manager.submit(req).await {
         Ok(job) => (StatusCode::ACCEPTED, Json(job)).into_response(),
         Err(err) => api_error(StatusCode::BAD_REQUEST, err.to_string()),
+    }
+}
+
+async fn submit_batch_generation(
+    State(manager): State<JobManager>,
+    Json(body): Json<BatchGenerateBody>,
+) -> Response {
+    if body.requests.is_empty() {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "requests must contain at least one model target".to_string(),
+        );
+    }
+    if body.requests.len() > 32 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "batch size cannot exceed 32 models at once".to_string(),
+        );
+    }
+
+    let mut queued_jobs = Vec::with_capacity(body.requests.len());
+    let mut errors = Vec::new();
+    for req in body.requests {
+        let label = req
+            .model
+            .clone()
+            .unwrap_or_else(|| req.command.clone());
+        match manager.submit(req).await {
+            Ok(job) => queued_jobs.push(job),
+            Err(err) => errors.push(format!("{label}: {err}")),
+        }
+    }
+
+    if queued_jobs.is_empty() {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            format!("no jobs queued: {}", errors.join("; ")),
+        );
+    }
+
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "count": queued_jobs.len(),
+            "jobs": queued_jobs,
+            "errors": errors,
+        })),
+    )
+        .into_response()
+}
+
+async fn cancel_all_jobs(State(manager): State<JobManager>) -> Response {
+    match manager.cancel_all().await {
+        Ok(cancelled) => Json(json!({ "cancelled": cancelled })).into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
     }
 }
 

@@ -355,6 +355,25 @@ impl JobManager {
         Ok(updated)
     }
 
+    /// Cancels all queued and running jobs (useful when aborting a multi-model batch run).
+    pub async fn cancel_all(&self) -> Result<usize> {
+        let active_ids: Vec<String> = {
+            let jobs = self.jobs.read().await;
+            jobs.values()
+                .filter(|j| matches!(j.status, JobStatus::Queued | JobStatus::Running))
+                .map(|j| j.id.clone())
+                .collect()
+        };
+
+        let mut cancelled = 0;
+        for id in active_ids {
+            if self.cancel(&id).await?.is_some() {
+                cancelled += 1;
+            }
+        }
+        Ok(cancelled)
+    }
+
     async fn run_worker(self, mut rx: mpsc::UnboundedReceiver<QueuedTask>) {
         while let Some(task) = rx.recv().await {
             {

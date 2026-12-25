@@ -31,6 +31,7 @@
   const elSseStatusText = $("sse-status-text");
   const elQueuePill = $("queue-pill");
   const elQueuePillText = $("queue-pill-text");
+  const elCancelAllBtn = $("cancel-all-btn");
   const elRefreshCapsBtn = $("refresh-caps-btn");
 
   const elForm = $("gen-form");
@@ -76,6 +77,20 @@
   const elCliPreview = $("cli-preview");
   const elCopyCliPreviewBtn = $("copy-cli-preview-btn");
   const elGenerateBtn = $("generate-btn");
+  const elRunAllCachedBtn = $("run-all-cached-btn");
+  const elRunAllCachedCount = $("run-all-cached-count");
+
+  const elCompareModal = $("compare-modal");
+  const elCompareCloseBtn = $("compare-close-btn");
+  const elCompareCancelBtn = $("compare-cancel-btn");
+  const elComparePromptPreview = $("compare-prompt-preview");
+  const elCompareModelList = $("compare-model-list");
+  const elCompareSelectedCount = $("compare-selected-count");
+  const elCompareSharedSeed = $("compare-shared-seed");
+  const elCompareNewProject = $("compare-new-project");
+  const elCompareProjectNameField = $("compare-project-name-field");
+  const elCompareProjectName = $("compare-project-name");
+  const elCompareRunBtn = $("compare-run-btn");
 
   const elStageBadge = $("stage-status-badge");
   const elStageSubtitle = $("stage-subtitle");
@@ -252,6 +267,41 @@
       elCmdSelect.value = target;
       onCommandChange();
     }
+    updateRunAllCachedButton();
+  }
+
+  /**
+   * Returns deduplicated locally cached text-to-image model targets.
+   * When the same variant name appears in multiple CLIs (e.g. `z-image-turbo` in both
+   * `mflux-generate-z-image` and `mflux-generate-z-image-turbo`), prefers the CLI whose
+   * `default_model` matches that variant.
+   */
+  function getCachedModelTargets() {
+    const byVariant = new Map();
+    for (const cmd of state.commands) {
+      if (cmd.category !== "text-to-image") continue;
+      for (const v of cmd.model_variants || []) {
+        if (!v.cached) continue;
+        const candidate = {
+          command: cmd.command,
+          cmdSpec: cmd,
+          model: v.name,
+          quantize: (v.cached_quantizations && v.cached_quantizations[0]) || "none",
+          isDefaultForCmd: cmd.default_model === v.name,
+        };
+        const existing = byVariant.get(v.name);
+        if (!existing || (!existing.isDefaultForCmd && candidate.isDefaultForCmd)) {
+          byVariant.set(v.name, candidate);
+        }
+      }
+    }
+    return [...byVariant.values()];
+  }
+
+  function updateRunAllCachedButton() {
+    const targets = getCachedModelTargets();
+    elRunAllCachedBtn.hidden = targets.length < 2;
+    elRunAllCachedCount.textContent = String(targets.length);
   }
 
   const STORAGE_KEY = "mflux-studio:composer:v1";
@@ -832,10 +882,12 @@
     const total = running + queued;
     if (total === 0) {
       elQueuePill.hidden = true;
+      elCancelAllBtn.hidden = true;
     } else {
       elQueuePill.hidden = false;
       elQueuePillText.textContent =
         queued > 0 ? `${running} running · ${queued} queued` : `1 generating`;
+      elCancelAllBtn.hidden = total <= 1;
     }
   }
 
@@ -1651,6 +1703,10 @@
       if (!elProjectsModal.hidden) {
         state.editingProjectId = null;
         elProjectsModal.hidden = true;
+        return;
+      }
+      if (!elCompareModal.hidden) {
+        elCompareModal.hidden = true;
       }
       return;
     }
@@ -1730,6 +1786,199 @@
       showToast("Image deleted");
     } else {
       showToast("Failed to delete image");
+    }
+  });
+
+  // Run Across All Cached Models modal & batch submission
+  let compareTargets = [];
+
+  function syncCompareSelectionUI() {
+    const boxes = [...elCompareModelList.querySelectorAll('input[type="checkbox"]')];
+    const checked = boxes.filter((b) => b.checked).length;
+    elCompareSelectedCount.textContent = `${checked} of ${boxes.length} selected`;
+    elCompareRunBtn.disabled = checked === 0;
+    elCompareRunBtn.textContent =
+      checked === 1 ? "Run on 1 Model" : `Run on ${checked} Models`;
+  }
+
+  function openCompareModal() {
+    const prompt = elPromptInput.value.trim();
+    if (!prompt) {
+      showToast("Enter a prompt first");
+      elPromptInput.focus();
+      return;
+    }
+
+    compareTargets = getCachedModelTargets();
+    if (!compareTargets.length) {
+      showToast("No locally cached models detected");
+      return;
+    }
+
+    const w = elWidthInput.value || "auto";
+    const h = elHeightInput.value || "auto";
+    elComparePromptPreview.textContent = `${prompt}\n\n(${w}×${h}${elCountInput.value > 1 ? ` · ×${elCountInput.value} seeds each` : ""})`;
+
+    const frag = document.createDocumentFragment();
+    compareTargets.forEach((t, idx) => {
+      const row = document.createElement("label");
+      row.className = "compare-model-row";
+      row.innerHTML = `
+        <span class="compare-model-left">
+          <input type="checkbox" data-idx="${idx}" checked />
+          <span>
+            <div class="compare-model-name">${escapeHtml(t.model)}</div>
+            <div class="compare-model-cmd">${escapeHtml(t.command)}</div>
+          </span>
+        </span>
+        <span class="compare-quant-pill">● ${escapeHtml(t.quantize)}</span>
+      `;
+      row.querySelector("input").addEventListener("change", syncCompareSelectionUI);
+      frag.appendChild(row);
+    });
+    elCompareModelList.replaceChildren(frag);
+
+    const suggestedSlug = prompt
+      .replace(/[^a-zA-Z0-9\s]/g, "")
+      .trim()
+      .split(/\s+/)
+      .slice(0, 4)
+      .join(" ");
+    elCompareProjectName.value = suggestedSlug ? `Compare: ${suggestedSlug}` : "Model Comparison";
+    elCompareNewProject.checked = false;
+    elCompareProjectNameField.hidden = true;
+
+    syncCompareSelectionUI();
+    elCompareModal.hidden = false;
+  }
+
+  elRunAllCachedBtn.addEventListener("click", openCompareModal);
+  elCompareCloseBtn.addEventListener("click", () => {
+    elCompareModal.hidden = true;
+  });
+  elCompareCancelBtn.addEventListener("click", () => {
+    elCompareModal.hidden = true;
+  });
+  elCompareModal.addEventListener("click", (e) => {
+    if (e.target === elCompareModal) elCompareModal.hidden = true;
+  });
+
+  $("compare-select-all").addEventListener("click", () => {
+    elCompareModelList.querySelectorAll('input[type="checkbox"]').forEach((b) => {
+      b.checked = true;
+    });
+    syncCompareSelectionUI();
+  });
+  $("compare-select-none").addEventListener("click", () => {
+    elCompareModelList.querySelectorAll('input[type="checkbox"]').forEach((b) => {
+      b.checked = false;
+    });
+    syncCompareSelectionUI();
+  });
+  $("compare-select-fast").addEventListener("click", () => {
+    const fastPattern = /turbo|klein-4b|iris-3b$|schnell|boogu|lens/i;
+    elCompareModelList.querySelectorAll('input[type="checkbox"]').forEach((b) => {
+      const t = compareTargets[Number(b.dataset.idx)];
+      b.checked = Boolean(t && fastPattern.test(t.model));
+    });
+    syncCompareSelectionUI();
+  });
+
+  elCompareNewProject.addEventListener("change", () => {
+    elCompareProjectNameField.hidden = !elCompareNewProject.checked;
+    if (elCompareNewProject.checked) {
+      elCompareProjectName.focus();
+      elCompareProjectName.select();
+    }
+  });
+
+  elCompareRunBtn.addEventListener("click", async () => {
+    const selected = [...elCompareModelList.querySelectorAll('input[type="checkbox"]:checked')].map(
+      (b) => compareTargets[Number(b.dataset.idx)]
+    );
+    if (!selected.length) return;
+
+    elCompareRunBtn.disabled = true;
+    elCompareRunBtn.textContent = "Queueing...";
+    try {
+      let targetProjectId = state.activeProjectId || "default";
+      if (elCompareNewProject.checked) {
+        const projName = elCompareProjectName.value.trim() || "Model Comparison";
+        const pRes = await fetch("/api/projects", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: projName }),
+        });
+        if (!pRes.ok) {
+          const pErr = await pRes.json().catch(() => ({}));
+          showToast(pErr.error || "Failed to create comparison project");
+          return;
+        }
+        const newProj = await pRes.json();
+        targetProjectId = newProj.id;
+        await refreshProjects();
+        await switchProject(newProj.id);
+      }
+
+      const base = buildRequestPayload();
+      let sharedSeed = base.seed;
+      if (elCompareSharedSeed.checked && sharedSeed == null) {
+        sharedSeed = Math.floor(Math.random() * 2147483646);
+      }
+
+      const requests = selected.map((t) => ({
+        ...base,
+        command: t.command,
+        model: t.model,
+        quantize: t.quantize,
+        project_id: targetProjectId,
+        seed: elCompareSharedSeed.checked ? sharedSeed : null,
+        negative_prompt: isUsable(t.cmdSpec, "--negative-prompt") ? base.negative_prompt : null,
+        guidance: isUsable(t.cmdSpec, "--guidance") ? base.guidance : null,
+        base_model: null,
+      }));
+
+      const res = await fetch("/api/generate/batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requests }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "Failed to queue batch");
+        return;
+      }
+
+      for (const j of data.jobs || []) {
+        mergeJobRecord(j);
+      }
+      updateQueuePill();
+      const firstJob = (data.jobs || [])[0];
+      if (firstJob) {
+        renderActiveJob(state.jobs.get(firstJob.id) || firstJob);
+      }
+      elCompareModal.hidden = true;
+      showToast(`Queued ${data.count} models${elCompareSharedSeed.checked ? ` (seed ${sharedSeed})` : ""}`);
+    } catch (err) {
+      showToast(`Batch request error: ${err.message}`);
+    } finally {
+      syncCompareSelectionUI();
+    }
+  });
+
+  elCancelAllBtn.addEventListener("click", async () => {
+    const confirmed = await showConfirm({
+      title: "Cancel All Generations?",
+      message: "This will stop the active generation and clear all remaining queued models.",
+      confirmText: "Cancel All",
+    });
+    if (!confirmed) return;
+    const res = await fetch("/api/jobs/cancel-all", { method: "POST" });
+    if (res.ok) {
+      const data = await res.json();
+      showToast(`Cancelled ${data.cancelled} job(s)`);
+    } else {
+      showToast("Failed to cancel jobs");
     }
   });
 
