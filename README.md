@@ -36,6 +36,7 @@ Download the latest Apple Silicon (`arm64`) **`.dmg`** installer or **`.zip`** a
 - **Projects & Workspaces** — Organize generations into isolated workspaces (`outputs/` for `Default`, `outputs/projects/<slug>/` for named projects) with one-click switching, creating, renaming, clearing, deleting, and moving images between projects.
 - **Zero Hardcoded Models (`mflux-capabilities`)** — Auto-discovers every installed CLI, model family, variant, and honored option live from your local `mflux` checkout via `mflux-capabilities`. Controls for negative prompts, guidance, quantization (`-q`), and memory flags (`--low-ram`, `--vae-tiling`, `--small-text-encoder`, `--ssd-stream`, etc.) adapt automatically to each CLI.
 - **Smart Local Cache & Per-Quantization Detection** — Scans your HuggingFace Hub cache, surfaces locally cached models at the top of the picker, and detects per-quantization availability (`4`, `6`, `8`, `bf16`, or upstream weights) to auto-select cached quantizations and avoid unexpected multi-gigabyte downloads.
+- **Compare Across Downloaded Models (A/B Sweep)** — Run a single prompt sequentially across all (or a chosen subset of) your locally downloaded models with a shared seed, auto-skipping models that already ran that prompt in the active project, optional dedicated comparison workspace, and one-click **Cancel All**.
 - **Single-Load Multi-Seed Batching** — Generate batches of up to 8 seeds in a single `mflux` invocation so weights load into unified memory once. Jobs run through a memory-safe single-flight queue with real-time `tqdm` step progress, live log streaming over SSE, and one-click cancellation.
 - **Fast Gallery with JPEG Thumbnails** — Saves full-resolution PNGs alongside `.studio.json` sidecar metadata and auto-generated 400px JPEG thumbnails (`.thumbs/`) for instant browsing, search, exact CLI command copying, and one-click parameter remixing.
 
@@ -120,8 +121,10 @@ cargo run --release -- --mflux-dir ../mflux --port 7860
 | `GET /api/capabilities` | Auto-discovered CLIs, model variants, options, and per-quantization cache status |
 | `POST /api/capabilities/refresh` | Re-run `mflux-capabilities` discovery without restarting |
 | `POST /api/generate` | Enqueue a generation job (returns HTTP `202` and the job record) |
+| `POST /api/generate/batch` | Enqueue a multi-model comparison batch (returns HTTP `202`) |
 | `GET /api/jobs` / `GET /api/jobs/{id}` | List recent jobs or inspect a specific job |
 | `POST /api/jobs/{id}/cancel` | Cancel a queued or running job |
+| `POST /api/jobs/cancel-all` | Cancel all running and queued jobs |
 | `GET /api/events` | Server-Sent Events stream (`job_updated`, `job_progress`, `job_log`, `gallery_updated`) |
 | `GET /api/projects` / `POST /api/projects` | List or create project workspaces |
 | `PATCH /api/projects/{id}` / `DELETE /api/projects/{id}` | Rename or delete a project workspace |
