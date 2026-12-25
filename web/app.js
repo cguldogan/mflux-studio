@@ -1294,11 +1294,62 @@
     await loadProjectGallery(state.activeProjectId);
   }
 
+  const JOB_STATUS_RANK = {
+    queued: 0,
+    running: 1,
+    completed: 2,
+    failed: 2,
+    cancelled: 2,
+  };
+
+  function mergeJobRecord(incoming) {
+    const existing = state.jobs.get(incoming.id);
+    if (!existing) {
+      state.jobs.set(incoming.id, incoming);
+      return { job: incoming, changed: true };
+    }
+    const prevRank = JOB_STATUS_RANK[existing.status] ?? 0;
+    const nextRank = JOB_STATUS_RANK[incoming.status] ?? 0;
+    if (nextRank < prevRank) {
+      // Ignore stale snapshot (e.g. HTTP 202 "queued" arriving after SSE "running")
+      return { job: existing, changed: false };
+    }
+    const merged = {
+      ...existing,
+      ...incoming,
+      logs: incoming.logs && incoming.logs.length >= (existing.logs?.length || 0)
+        ? incoming.logs
+        : existing.logs || [],
+    };
+    state.jobs.set(incoming.id, merged);
+    return { job: merged, changed: true };
+  }
+
   function connectSSE() {
+    let hasConnectedOnce = false;
     const es = new EventSource("/api/events");
-    es.onopen = () => {
+    es.onopen = async () => {
       elSseStatus.className = "status-pill connected";
       elSseStatusText.textContent = "Connected";
+      if (hasConnectedOnce) {
+        try {
+          const res = await fetch("/api/jobs");
+          if (res.ok) {
+            const jobs = await res.json();
+            for (const j of jobs) mergeJobRecord(j);
+            updateQueuePill();
+            const active = jobs.find(
+              (j) =>
+                (j.project_id || "default") === state.activeProjectId &&
+                (j.status === "running" || j.status === "queued")
+            );
+            if (active) renderActiveJob(active);
+          }
+        } catch {
+          // ignore transient reconnect sync failure
+        }
+      }
+      hasConnectedOnce = true;
     };
     es.onerror = () => {
       elSseStatus.className = "status-pill error";
@@ -1314,8 +1365,8 @@
       }
 
       if (msg.type === "job_updated") {
-        const job = msg.job;
-        state.jobs.set(job.id, job);
+        const { job, changed } = mergeJobRecord(msg.job);
+        if (!changed) return;
         updateQueuePill();
         if (
           (job.project_id || "default") === state.activeProjectId &&
@@ -1346,6 +1397,12 @@
       } else if (msg.type === "job_progress") {
         const job = state.jobs.get(msg.job_id);
         if (job) {
+          const wasQueued = job.status === "queued";
+          if (wasQueued) {
+            job.status = "running";
+            if (!job.started_at) job.started_at = new Date().toISOString();
+            updateQueuePill();
+          }
           job.step = msg.step;
           job.total_steps = msg.total_steps;
           job.progress_pct = msg.pct;
@@ -1354,6 +1411,11 @@
             state.activeJobId === msg.job_id &&
             (job.project_id || "default") === state.activeProjectId
           ) {
+            if (wasQueued) {
+              elStageBadge.className = "badge badge-running";
+              elStageBadge.textContent = "Generating";
+              if (!state.timerHandle) startTimer(job.started_at);
+            }
             const pctText = `${msg.step}/${msg.total_steps} (${Math.round(msg.pct)}%)`;
             elProgressFill.classList.remove("indeterminate");
             elProgressFill.style.width = `${msg.pct}%`;
@@ -1474,10 +1536,12 @@
         showToast(data.error || "Failed to start generation");
         return;
       }
-      state.jobs.set(data.id, data);
+      const { job, changed } = mergeJobRecord(data);
       updateQueuePill();
-      renderActiveJob(data);
-      showToast(data.status === "queued" ? "Generation queued" : "Generation started");
+      if (changed) {
+        renderActiveJob(job);
+      }
+      showToast(job.status === "queued" ? "Generation queued" : "Generation started");
     } catch (err) {
       showToast(`Request error: ${err.message}`);
     } finally {
