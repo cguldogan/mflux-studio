@@ -6,6 +6,7 @@
 
 **A native macOS Electron + Rust community desktop UI & background wrapper powered by [`mflux-community/mflux`](https://github.com/mflux-community/mflux) for running local image generation on Apple Silicon.**
 
+[![Website](https://img.shields.io/badge/website-mflux--studio-7c6cff?logo=githubpages&logoColor=white)](https://cguldogan.github.io/mflux-studio/)
 [![CI](https://github.com/cguldogan/mflux-studio/actions/workflows/ci.yml/badge.svg)](https://github.com/cguldogan/mflux-studio/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/cguldogan/mflux-studio)](https://github.com/cguldogan/mflux-studio/releases/latest)
 [![Powered by mflux](https://img.shields.io/badge/powered%20by-mflux--community%2Fmflux-111827?logo=github&logoColor=white)](https://github.com/mflux-community/mflux)

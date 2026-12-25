@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>mflux studio — Local Apple Silicon Image Studio for mflux</title>
+  <meta name="description" content="Native macOS Electron + Rust desktop studio for running local mflux image generation in the background on Apple Silicon." />
+  <meta property="og:title" content="mflux studio — Local Apple Silicon Image Studio" />
+  <meta property="og:description" content="Run mflux text-to-image models locally on Apple Silicon with a macOS menu bar tray, isolated project workspaces, live SSE progress, and smart local cache detection." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://cguldogan.github.io/mflux-studio/" />
+  <meta property="og:image" content="https://cguldogan.github.io/mflux-studio/assets/icon.png" />
+  <link rel="icon" type="image/png" href="assets/favicon.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="nav">
+    <div class="container nav-inner">
+      <a href="#" class="nav-brand">
+        <img src="assets/favicon.png" alt="mflux studio" class="nav-logo" />
+        <span>mflux studio</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#install">Install</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#acknowledgments">Built On</a>
+        <a href="https://github.com/cguldogan/mflux-studio" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero container">
+      <div class="hero-icon-wrap">
+        <img src="assets/icon.png" alt="mflux studio macOS app icon" class="hero-icon" />
+      </div>
+
+      <div class="hero-pills">
+        <a href="https://github.com/cguldogan/mflux-studio/releases/latest" id="release-pill" class="pill pill-accent" target="_blank" rel="noopener">
+          <span class="dot"></span>
+          <span id="release-version">v0.2.1 · Apple Silicon macOS</span>
+        </a>
+        <a href="https://github.com/mflux-community/mflux" class="pill" target="_blank" rel="noopener">
+          Powered by mflux-community/mflux
+        </a>
+      </div>
+
+      <h1>Local AI Image Studio for<br /><span class="gradient-text">Apple Silicon &amp; mflux</span></h1>
+
+      <p class="hero-lead">
+        A fast, lightweight <strong>Electron + Rust</strong> desktop studio for your local
+        <a href="https://github.com/mflux-community/mflux" target="_blank" rel="noopener">mflux</a>
+        models. Keep <code>mflux</code> running quietly in your macOS menu bar tray, organize renders into
+        isolated project workspaces, and auto-discover every installed model with zero configuration.
+      </p>
+
+      <div class="hero-actions">
+        <a
+          id="download-dmg-btn"
+          href="https://github.com/cguldogan/mflux-studio/releases/latest"
+          class="btn btn-primary btn-lg"
+          target="_blank"
+          rel="noopener"
+        >
+          <span>Download for Apple Silicon (.dmg)</span>
+          <span class="btn-sub" id="download-meta">arm64</span>
+        </a>
+        <a
+          href="https://github.com/cguldogan/mflux-studio"
+          class="btn btn-secondary btn-lg"
+          target="_blank"
+          rel="noopener"
+        >
+          View Source on GitHub
+        </a>
+      </div>
+
+      <p class="hero-note">
+        Free &amp; open source (MIT) · Requires macOS on Apple Silicon + a local
+        <a href="https://github.com/mflux-community/mflux" target="_blank" rel="noopener">mflux</a> install · 100% local, zero telemetry
+      </p>
+
+      <!-- Stylized App Preview -->
+      <div class="window-frame" aria-label="mflux studio interface preview">
+        <div class="window-bar">
+          <div class="traffic-lights">
+            <span class="tl tl-red"></span>
+            <span class="tl tl-yellow"></span>
+            <span class="tl tl-green"></span>
+          </div>
+          <div class="window-brand">
+            <img src="assets/favicon.png" alt="" />
+            <strong>mflux studio</strong>
+            <span class="window-sep"></span>
+            <span class="window-proj">Product Shots (12) ▾</span>
+          </div>
+          <div class="window-status">
+            <span class="status-dot"></span>
+            <span>Connected · :7860</span>
+          </div>
+        </div>
+        <div class="window-body">
+          <div class="mock-sidebar">
+            <div class="mock-block">
+              <div class="mock-label">MODEL CLI <span>↻ Refresh</span></div>
+              <div class="mock-select">● flux3 (mflux-generate-flux3) <span>▾</span></div>
+              <div class="mock-select">● flux3-image-klein · cached <span>▾</span></div>
+            </div>
+            <div class="mock-block">
+              <div class="mock-label">PROMPT</div>
+              <div class="mock-prompt">
+                Studio product shot of an anodized titanium camera lens on brushed slate, soft rim light, 85mm macro...
+              </div>
+            </div>
+            <div class="mock-block">
+              <div class="mock-label">SAMPLING &amp; CACHE</div>
+              <div class="mock-row">
+                <span class="mock-chip active">1:1 · 1024²</span>
+                <span class="mock-chip">Batch ×4</span>
+                <span class="mock-chip cached">● none · cached</span>
+              </div>
+            </div>
+            <div class="mock-cta">Generate Image <kbd>⌘↵</kbd></div>
+          </div>
+          <div class="mock-stage">
+            <div class="mock-stage-top">
+              <span class="mock-badge">GENERATING</span>
+              <span>Denoising step 6 / 9 · 67%</span>
+              <span class="mono">14.2s</span>
+            </div>
+            <div class="mock-progress"><div class="mock-progress-fill"></div></div>
+            <div class="mock-canvas">
+              <div class="mock-orb"></div>
+              <div class="mock-overlay">
+                <div class="mock-spinner"></div>
+                <div>
+                  <div class="mock-overlay-title">Single-load batch (seed 1 of 4)</div>
+                  <div class="mock-overlay-sub">Streaming live tqdm progress via SSE</div>
+                </div>
+              </div>
+            </div>
+            <div class="mock-thumbs">
+              <div class="mock-thumb t1"></div>
+              <div class="mock-thumb t2"></div>
+              <div class="mock-thumb t3"></div>
+              <div class="mock-thumb t4"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features Bento -->
+    <section id="features" class="section container">
+      <div class="section-head">
+        <span class="eyebrow">FEATURES</span>
+        <h2>Built for daily local MLX workflows</h2>
+        <p>Fast Rust orchestration under the hood, native macOS ergonomics on top.</p>
+      </div>
+
+      <div class="feature-grid">
+        <article class="card">
+          <div class="card-icon">⌘</div>
+          <h3>Menu Bar Background Mode</h3>
+          <p>
+            Close the window without interrupting active renders. Control start, stop, restart,
+            active queue status, and launch-at-login directly from the macOS menu bar tray.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-icon">◫</div>
+          <h3>Projects &amp; Workspaces</h3>
+          <p>
+            Separate experiments into isolated workspaces with dedicated folders and galleries.
+            Create, rename, clear, delete, or move individual renders between projects in one click.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-icon">✦</div>
+          <h3>Zero Hardcoded Models</h3>
+          <p>
+            Introspects your local <code>mflux</code> install via <code>mflux-capabilities</code>
+            on startup. New CLIs, variants, and honored flags appear automatically when you update <code>mflux</code>.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-icon">●</div>
+          <h3>Smart Local Cache Detection</h3>
+          <p>
+            Scans your HuggingFace Hub cache per quantization level (<code>4</code>/<code>6</code>/<code>8</code>-bit,
+            <code>bf16</code>, <code>none</code>) and auto-selects cached weights so you avoid unexpected multi-GB downloads.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-icon">⚡</div>
+          <h3>Single-Load Multi-Seed Batching</h3>
+          <p>
+            Generate up to 8 seed variations in a single <code>mflux</code> invocation — loading
+            multi-GB weights into unified RAM once instead of per image, with live SSE step progress.
+          </p>
+        </article>
+
+        <article class="card">
+          <div class="card-icon">▣</div>
+          <h3>Instant Thumbnail Gallery</h3>
+          <p>
+            In-memory gallery indexing with auto-generated 400px JPEG thumbnails (~55–60× smaller than
+            full PNGs), keyboard Lightbox browsing (<code>←</code>/<code>→</code>), and one-click Remix.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Install -->
+    <section id="install" class="section container">
+      <div class="section-head">
+        <span class="eyebrow">GET STARTED</span>
+        <h2>Up and running in 60 seconds</h2>
+        <p>Install the prebuilt Apple Silicon desktop app or build from source.</p>
+      </div>
+
+      <div class="install-grid">
+        <div class="step-card">
+          <div class="step-num">1</div>
+          <h3>Download the macOS App</h3>
+          <p>
+            Grab the latest arm64 disk image from
+            <a href="https://github.com/cguldogan/mflux-studio/releases/latest" target="_blank" rel="noopener">GitHub Releases</a>
+            and drag <strong>mflux studio.app</strong> into <code>/Applications</code>.
+          </p>
+          <a id="install-dmg-link" href="https://github.com/cguldogan/mflux-studio/releases/latest" class="btn btn-primary btn-sm" target="_blank" rel="noopener">
+            Download Latest .dmg
+          </a>
+        </div>
+
+        <div class="step-card">
+          <div class="step-num">2</div>
+          <h3>Clear Quarantine (Unsigned Build)</h3>
+          <p>
+            Since releases are not signed with an Apple Developer ID yet, run once before first launch:
+          </p>
+          <div class="code-box">
+            <code id="cmd-xattr">xattr -cr "/Applications/mflux studio.app"</code>
+            <button type="button" class="copy-btn" data-copy="cmd-xattr">Copy</button>
+          </div>
+        </div>
+
+        <div class="step-card">
+          <div class="step-num">3</div>
+          <h3>Point to Your Local mflux</h3>
+          <p>
+            Launch <strong>mflux studio</strong>. It auto-detects <code>~/src/mflux</code> (or pick any
+            local <code>mflux</code> checkout with <code>.venv</code> in <strong>⚙ Settings</strong>).
+          </p>
+          <a href="https://github.com/mflux-community/mflux#installation" class="btn btn-ghost btn-sm" target="_blank" rel="noopener">
+            mflux Install Guide →
+          </a>
+        </div>
+      </div>
+
+      <div class="source-box">
+        <div class="source-head">
+          <strong>Prefer building from source or running headless?</strong>
+          <span class="muted">Requires Rust (<code>cargo</code>) + Node.js 20+</span>
+        </div>
+        <div class="code-box">
+          <code id="cmd-source">git clone https://github.com/cguldogan/mflux-studio.git && cd mflux-studio && npm install && npm start</code>
+          <button type="button" class="copy-btn" data-copy="cmd-source">Copy</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Architecture -->
+    <section id="architecture" class="section container">
+      <div class="section-head">
+        <span class="eyebrow">ARCHITECTURE</span>
+        <h2>Native desktop shell + single Rust binary</h2>
+        <p>No Python web server overhead, no build bundler bloat, zero orphaned processes.</p>
+      </div>
+
+      <div class="arch-flow">
+        <div class="arch-node">
+          <div class="arch-tag">ELECTRON SHELL</div>
+          <h3>Desktop &amp; Menu Bar Tray</h3>
+          <p>
+            Manages the Rust sidecar lifecycle, listens to <code>/api/events</code> over SSE (zero idle polling),
+            handles close-to-tray background mode, and exposes Finder directory pickers.
+          </p>
+        </div>
+        <div class="arch-arrow" aria-hidden="true">⇄</div>
+        <div class="arch-node arch-node-accent">
+          <div class="arch-tag">RUST SIDECAR (AXUM + TOKIO)</div>
+          <h3>mflux-studio Server</h3>
+          <p>
+            Embeds the UI assets, runs a single-flight FIFO generation queue safe for unified GPU memory,
+            maintains the in-memory multi-project gallery &amp; thumbnails, and streams live progress.
+          </p>
+        </div>
+        <div class="arch-arrow" aria-hidden="true">⇄</div>
+        <div class="arch-node">
+          <div class="arch-tag">APPLE SILICON MLX</div>
+          <h3>Local mflux CLIs</h3>
+          <p>
+            Discovered live via <code>mflux-capabilities</code> and executed natively under
+            <code>arch -arm64</code> using your own local Python <code>.venv</code> and HuggingFace cache.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Acknowledgments -->
+    <section id="acknowledgments" class="section container">
+      <div class="ack-card">
+        <span class="eyebrow">BUILT ON OPEN SOURCE</span>
+        <h2>Powered by <a href="https://github.com/mflux-community/mflux" target="_blank" rel="noopener">mflux-community/mflux</a></h2>
+        <p>
+          All MLX model implementations, quantization, and CLI capabilities come directly from the
+          <strong>mflux</strong> project (MIT License). Huge thanks to creator
+          <a href="https://github.com/filipstrand" target="_blank" rel="noopener">Filip Strand</a>,
+          the <code>mflux-community</code> maintainers
+          (<a href="https://github.com/anthonywu" target="_blank" rel="noopener">@anthonywu</a>,
+          <a href="https://github.com/plz12345" target="_blank" rel="noopener">@plz12345</a>,
+          <a href="https://github.com/fxd0h" target="_blank" rel="noopener">@fxd0h</a>,
+          <a href="https://github.com/ianscrivener" target="_blank" rel="noopener">@ianscrivener</a>)
+          and <a href="https://github.com/mflux-community/mflux/graphs/contributors" target="_blank" rel="noopener">all contributors</a>,
+          as well as Apple's <a href="https://github.com/ml-explore/mlx" target="_blank" rel="noopener">MLX</a> team
+          and <a href="https://huggingface.co" target="_blank" rel="noopener">Hugging Face</a>.
+        </p>
+        <p class="muted">
+          <em>mflux studio</em> is an independent community desktop companion and is not officially affiliated with or endorsed by <code>mflux-community</code>.
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="footer-left">
+        <img src="assets/favicon.png" alt="" class="footer-logo" />
+        <span>mflux studio · MIT License</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/cguldogan/mflux-studio" target="_blank" rel="noopener">Repository</a>
+        <a href="https://github.com/cguldogan/mflux-studio/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/cguldogan/mflux-studio/issues" target="_blank" rel="noopener">Issues</a>
+        <a href="https://github.com/mflux-community/mflux" target="_blank" rel="noopener">mflux Upstream</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    // Copy buttons
+    document.querySelectorAll(".copy-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const el = document.getElementById(btn.dataset.copy);
+        if (!el) return;
+        try {
+          await navigator.clipboard.writeText(el.textContent.trim());
+          const orig = btn.textContent;
+          btn.textContent = "Copied!";
+          setTimeout(() => (btn.textContent = orig), 1800);
+        } catch {
+          // ignore
+        }
+      });
+    });
+
+    // Progressive enhancement: resolve latest .dmg download directly from GitHub Releases API
+    fetch("https://api.github.com/repos/cguldogan/mflux-studio/releases/latest")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((rel) => {
+        if (!rel || !rel.tag_name) return;
+        const verEl = document.getElementById("release-version");
+        if (verEl) verEl.textContent = `${rel.tag_name} · Apple Silicon macOS`;
+        const dmg = (rel.assets || []).find((a) => a.name.endsWith(".dmg"));
+        if (dmg && dmg.browser_download_url) {
+          const mb = (dmg.size / (1024 * 1024)).toFixed(0);
+          const heroBtn = document.getElementById("download-dmg-btn");
+          const stepBtn = document.getElementById("install-dmg-link");
+          const metaEl = document.getElementById("download-meta");
+          if (heroBtn) heroBtn.href = dmg.browser_download_url;
+          if (stepBtn) stepBtn.href = dmg.browser_download_url;
+          if (metaEl) metaEl.textContent = `${rel.tag_name} · ${mb} MB`;
+        }
+      })
+      .catch(() => {});
+  </script>
+</body>
+</html>
