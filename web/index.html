@@ -26,6 +26,15 @@
       <button class="btn btn-ghost btn-sm" id="refresh-caps-btn" title="Re-run mflux-capabilities discovery">
         ↻ Refresh Models
       </button>
+      <button class="btn btn-ghost btn-sm desktop-only" id="desktop-outputs-btn" hidden title="Open outputs folder in Finder">
+        Outputs
+      </button>
+      <button class="btn btn-ghost btn-sm desktop-only" id="desktop-settings-btn" hidden title="Background server & path settings">
+        ⚙ Settings
+      </button>
+      <button class="btn btn-danger btn-sm desktop-only" id="desktop-stop-btn" hidden title="Stop local mflux background server">
+        Stop Server
+      </button>
     </div>
   </header>
 
@@ -124,12 +133,17 @@
               <label for="guidance-input" id="guidance-label">Guidance</label>
               <input type="number" id="guidance-input" step="0.1" min="0" max="30" placeholder="Auto" />
             </div>
-            <div class="field" id="seed-field">
-              <label for="seed-input">Seed</label>
-              <div class="input-with-btn">
-                <input type="number" id="seed-input" placeholder="Random" />
-                <button type="button" class="icon-btn" id="random-seed-btn" title="Clear for random seed">🎲</button>
-              </div>
+            <div class="field" id="count-field">
+              <label for="count-input" title="Generates multiple seeds in one model load">Batch Count</label>
+              <input type="number" id="count-input" min="1" max="8" value="1" />
+            </div>
+          </div>
+
+          <div class="field" id="seed-field">
+            <label for="seed-input">Seed</label>
+            <div class="input-with-btn">
+              <input type="number" id="seed-input" placeholder="Random" />
+              <button type="button" class="icon-btn" id="random-seed-btn" title="Clear for random seed">🎲</button>
             </div>
           </div>
         </section>
@@ -312,6 +326,59 @@
             <a class="btn btn-secondary btn-sm" id="modal-download-btn" download>Download</a>
             <button type="button" class="btn btn-danger btn-sm" id="modal-delete-btn">Delete</button>
           </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Desktop Settings Modal (shown in Electron) -->
+  <div class="modal-backdrop" id="settings-modal" hidden>
+    <div class="modal-dialog modal-dialog-sm">
+      <button type="button" class="modal-close" id="settings-close-btn" aria-label="Close">×</button>
+      <div class="settings-modal-body">
+        <h2>Desktop &amp; Background Settings</h2>
+        <p class="hint">Manage the local Rust <code>mflux-studio</code> background server.</p>
+
+        <div class="field">
+          <label for="cfg-mflux-dir">Local mflux repository (with <code>.venv</code>)</label>
+          <div class="input-with-btn">
+            <input type="text" id="cfg-mflux-dir" />
+            <button type="button" class="btn btn-ghost btn-sm" id="cfg-pick-mflux">Browse…</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="cfg-output-dir">Outputs folder</label>
+          <div class="input-with-btn">
+            <input type="text" id="cfg-output-dir" />
+            <button type="button" class="btn btn-ghost btn-sm" id="cfg-pick-output">Browse…</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="cfg-port">Local Server Port</label>
+          <input type="number" id="cfg-port" min="1024" max="65535" />
+        </div>
+
+        <div class="settings-toggles">
+          <label class="toggle-item">
+            <input type="checkbox" id="cfg-keep-bg" />
+            <span>Keep mflux running in menu bar when window closes</span>
+          </label>
+          <label class="toggle-item">
+            <input type="checkbox" id="cfg-auto-start" />
+            <span>Auto-start mflux server on app launch</span>
+          </label>
+          <label class="toggle-item">
+            <input type="checkbox" id="cfg-open-login" />
+            <span>Launch mflux studio at login</span>
+          </label>
+        </div>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="cfg-save-restart-btn">Save &amp; Restart Server</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="cfg-save-btn">Save</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="cfg-open-browser-btn">Open in Browser</button>
         </div>
       </div>
     </div>

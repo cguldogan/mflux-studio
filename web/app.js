@@ -46,6 +46,8 @@
   const elGuidanceField = $("guidance-field");
   const elGuidanceLabel = $("guidance-label");
   const elGuidanceInput = $("guidance-input");
+  const elCountField = $("count-field");
+  const elCountInput = $("count-input");
   const elSeedInput = $("seed-input");
   const elRandomSeedBtn = $("random-seed-btn");
 
@@ -194,7 +196,74 @@
     }
   }
 
-  function onCommandChange(preferredVariant = null) {
+  const STORAGE_KEY = "mflux-studio:composer:v1";
+
+  function saveComposerPrefs() {
+    try {
+      const prefs = {
+        command: elCmdSelect.value,
+        variant: elVariantSelect.value,
+        customModel: elCustomModelInput.value,
+        width: elWidthInput.value,
+        height: elHeightInput.value,
+        steps: elStepsInput.value,
+        quantize: elQuantizeSelect.value,
+        guidance: elGuidanceInput.value,
+        count: elCountInput.value,
+        lowRam: elLowRamCheck.checked,
+        vaeTiling: elVaeTilingCheck.checked,
+        smallTe: elSmallTeCheck.checked,
+        ssdStream: elSsdStreamCheck.checked,
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
+    } catch {
+      // ignore storage quota / private mode
+    }
+  }
+
+  function loadComposerPrefs() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function refreshQuantizeOptions(preferredQuant = null) {
+    const cmd = state.selectedCommand;
+    if (!cmd) return;
+    const quantOpt = getOption(cmd, "--quantize");
+    elQuantizeField.hidden = !isUsable(cmd, "--quantize");
+    if (elQuantizeField.hidden) return;
+
+    const selectedVar = (cmd.model_variants || []).find((v) => v.name === elVariantSelect.value);
+    const cachedQuants = new Set(selectedVar?.cached_quantizations || []);
+    const choices = quantOpt?.choices || ["4", "6", "8", "bf16", "none"];
+
+    elQuantizeSelect.innerHTML = `<option value="auto">Auto (RAM)</option>`;
+    for (const c of choices) {
+      const opt = document.createElement("option");
+      opt.value = c;
+      const baseLabel = /^\d+$/.test(c) ? `${c}-bit (-q ${c})` : c === "none" ? "none (upstream)" : c;
+      opt.textContent = cachedQuants.has(c) ? `● ${baseLabel} (cached)` : baseLabel;
+      elQuantizeSelect.appendChild(opt);
+    }
+
+    if (preferredQuant && [...elQuantizeSelect.options].some((o) => o.value === preferredQuant)) {
+      elQuantizeSelect.value = preferredQuant;
+    } else if (cachedQuants.size > 0) {
+      // Prefer a locally cached quantization level automatically to avoid unexpected downloads
+      const bestCached = selectedVar.cached_quantizations[0];
+      if ([...elQuantizeSelect.options].some((o) => o.value === bestCached)) {
+        elQuantizeSelect.value = bestCached;
+      }
+    } else {
+      elQuantizeSelect.value = "auto";
+    }
+  }
+
+  function onCommandChange(preferredVariant = null, preferredQuant = null) {
     const cmd = state.commands.find((c) => c.command === elCmdSelect.value);
     state.selectedCommand = cmd || null;
     if (!cmd) return;
@@ -209,7 +278,10 @@
       for (const v of variants) {
         const opt = document.createElement("option");
         opt.value = v.name;
-        opt.textContent = v.cached ? `● ${v.name} (cached)` : v.name;
+        const qInfo = v.cached_quantizations?.length
+          ? ` (cached: ${v.cached_quantizations.join(", ")})`
+          : "";
+        opt.textContent = v.cached ? `● ${v.name}${qInfo}` : v.name;
         elVariantSelect.appendChild(opt);
       }
     } else {
@@ -234,6 +306,9 @@
       if (match) {
         elVariantSelect.value = preferredVariant;
         elCustomModelField.hidden = true;
+      } else if (preferredVariant === "__custom__") {
+        elVariantSelect.value = "__custom__";
+        elCustomModelField.hidden = false;
       } else {
         elVariantSelect.value = "__custom__";
         elCustomModelField.hidden = false;
@@ -246,8 +321,9 @@
       elCustomModelField.hidden = elVariantSelect.value !== "__custom__";
     }
 
-    // Negative prompt
+    // Negative prompt & batch count
     elNegPromptField.hidden = !isUsable(cmd, "--negative-prompt");
+    elCountField.hidden = !isUsable(cmd, "--seed");
 
     // Guidance
     const guidanceOpt = getOption(cmd, "--guidance");
@@ -263,21 +339,7 @@
       elGuidanceLabel.title = "";
     }
 
-    // Quantize choices
-    const quantOpt = getOption(cmd, "--quantize");
-    elQuantizeField.hidden = !isUsable(cmd, "--quantize");
-    const prevQuant = elQuantizeSelect.value || "auto";
-    elQuantizeSelect.innerHTML = `<option value="auto">Auto (RAM)</option>`;
-    const choices = quantOpt?.choices || ["4", "6", "8", "bf16", "none"];
-    for (const c of choices) {
-      const opt = document.createElement("option");
-      opt.value = c;
-      opt.textContent = /^\d+$/.test(c) ? `${c}-bit (-q ${c})` : c;
-      elQuantizeSelect.appendChild(opt);
-    }
-    if ([...elQuantizeSelect.options].some((o) => o.value === prevQuant)) {
-      elQuantizeSelect.value = prevQuant;
-    }
+    refreshQuantizeOptions(preferredQuant);
 
     // Advanced options visibility
     $("opt-low-ram").hidden = !isUsable(cmd, "--low-ram");
@@ -322,6 +384,7 @@
       steps: intOrNull(elStepsInput.value),
       guidance: !elGuidanceField.hidden ? floatOrNull(elGuidanceInput.value) : null,
       seed: intOrNull(elSeedInput.value),
+      count: Math.max(1, Math.min(8, intOrNull(elCountInput.value) || 1)),
       quantize: elQuantizeSelect.value !== "auto" ? elQuantizeSelect.value : null,
       scheduler: elSchedulerInput.value.trim() || null,
       compute_precision: elPrecisionSelect.value || null,
@@ -357,7 +420,12 @@
     if (req.steps && isUsable(cmd, "--steps")) parts.push("--steps", String(req.steps));
     if (req.guidance != null && isUsable(cmd, "--guidance"))
       parts.push("--guidance", String(req.guidance));
-    if (req.seed != null && isUsable(cmd, "--seed")) parts.push("--seed", String(req.seed));
+    if (req.seed != null && isUsable(cmd, "--seed")) {
+      const seeds = Array.from({ length: req.count }, (_, i) => String(req.seed + i));
+      parts.push("--seed", ...seeds);
+    } else if (req.count > 1 && isUsable(cmd, "--seed")) {
+      parts.push("--auto-seeds", String(req.count));
+    }
     if (req.quantize && isUsable(cmd, "--quantize")) parts.push("-q", req.quantize);
     if (req.low_ram && isUsable(cmd, "--low-ram")) parts.push("--low-ram");
     if (req.vae_tiling && isUsable(cmd, "--vae-tiling")) parts.push("--vae-tiling");
@@ -533,6 +601,29 @@
       .replace(/"/g, "&quot;");
   }
 
+  function createGalleryCard(item) {
+    const card = document.createElement("article");
+    card.className = "gallery-card";
+    card.dataset.id = item.id;
+    const modelLabel = item.model || item.command.replace(/^mflux-generate-?/, "");
+    const dur = item.duration_secs != null ? `${item.duration_secs.toFixed(1)}s` : "";
+    const thumbSrc = item.thumb_url || item.image_url;
+    card.innerHTML = `
+      <div class="gallery-thumb">
+        <img src="${escapeHtml(thumbSrc)}" alt="${escapeHtml(item.prompt)}" loading="lazy" decoding="async" />
+      </div>
+      <div class="gallery-card-info">
+        <div class="gallery-card-prompt">${escapeHtml(item.prompt)}</div>
+        <div class="gallery-card-meta">
+          <span>${escapeHtml(modelLabel)}</span>
+          <span>${escapeHtml(dur)}</span>
+        </div>
+      </div>
+    `;
+    card.addEventListener("click", () => openModal(item));
+    return card;
+  }
+
   function renderGallery() {
     const query = elGallerySearch.value.trim().toLowerCase();
     const filtered = state.gallery.filter((item) => {
@@ -542,29 +633,12 @@
     });
 
     elGalleryCount.textContent = String(state.gallery.length);
-    elGalleryGrid.innerHTML = "";
-    elEmptyGallery.hidden = filtered.length > 0;
-
+    const frag = document.createDocumentFragment();
     for (const item of filtered) {
-      const card = document.createElement("article");
-      card.className = "gallery-card";
-      const modelLabel = item.model || item.command.replace(/^mflux-generate-?/, "");
-      const dur = item.duration_secs != null ? `${item.duration_secs.toFixed(1)}s` : "";
-      card.innerHTML = `
-        <div class="gallery-thumb">
-          <img src="${escapeHtml(item.image_url)}" alt="${escapeHtml(item.prompt)}" loading="lazy" />
-        </div>
-        <div class="gallery-card-info">
-          <div class="gallery-card-prompt">${escapeHtml(item.prompt)}</div>
-          <div class="gallery-card-meta">
-            <span>${escapeHtml(modelLabel)}</span>
-            <span>${escapeHtml(dur)}</span>
-          </div>
-        </div>
-      `;
-      card.addEventListener("click", () => openModal(item));
-      elGalleryGrid.appendChild(card);
+      frag.appendChild(createGalleryCard(item));
     }
+    elGalleryGrid.replaceChildren(frag);
+    elEmptyGallery.hidden = filtered.length > 0;
   }
 
   function openModal(item) {
@@ -616,7 +690,7 @@
         elShowAllCmds.checked = true;
       }
       populateCommands(req.command);
-      onCommandChange(req.model || null);
+      onCommandChange(req.model || null, req.quantize || "auto");
     }
     if (req.prompt) elPromptInput.value = req.prompt;
     elNegPromptInput.value = req.negative_prompt || "";
@@ -625,6 +699,7 @@
     elStepsInput.value = req.steps != null ? req.steps : "";
     elGuidanceInput.value = req.guidance != null ? req.guidance : "";
     elSeedInput.value = req.seed != null ? req.seed : "";
+    elCountInput.value = req.count || 1;
     elQuantizeSelect.value = req.quantize || "auto";
     elLowRamCheck.checked = Boolean(req.low_ram);
     elVaeTilingCheck.checked = Boolean(req.vae_tiling);
@@ -672,6 +747,27 @@
     elMfluxMeta.textContent = `mflux v${caps.mflux_version} · ${health.text_to_image_commands} text-to-image models`;
 
     populateCommands();
+
+    // Restore saved composer preferences from localStorage
+    const saved = loadComposerPrefs();
+    if (saved) {
+      if (saved.command && state.commands.some((c) => c.command === saved.command)) {
+        populateCommands(saved.command);
+        if (saved.customModel) elCustomModelInput.value = saved.customModel;
+        onCommandChange(saved.variant || null, saved.quantize || null);
+      }
+      if (saved.width) elWidthInput.value = saved.width;
+      if (saved.height) elHeightInput.value = saved.height;
+      if (saved.steps != null) elStepsInput.value = saved.steps;
+      if (saved.guidance != null) elGuidanceInput.value = saved.guidance;
+      if (saved.count) elCountInput.value = saved.count;
+      elLowRamCheck.checked = Boolean(saved.lowRam);
+      elVaeTilingCheck.checked = Boolean(saved.vaeTiling);
+      elSmallTeCheck.checked = Boolean(saved.smallTe);
+      elSsdStreamCheck.checked = Boolean(saved.ssdStream);
+      syncPresetChipHighlight();
+      updateCliPreview();
+    }
 
     state.jobs.clear();
     for (const j of jobs) state.jobs.set(j.id, j);
@@ -725,12 +821,18 @@
         const job = state.jobs.get(msg.job_id);
         if (job) {
           job.logs = job.logs || [];
-          if (job.logs[job.logs.length - 1] !== msg.line) {
+          if (msg.replace_last && job.logs.length > 0) {
+            job.logs[job.logs.length - 1] = msg.line;
+          } else if (job.logs[job.logs.length - 1] !== msg.line) {
             job.logs.push(msg.line);
             if (job.logs.length > 400) job.logs.shift();
           }
           if (state.activeJobId === msg.job_id) {
-            elLogsOutput.textContent = job.logs.join("\n");
+            if (!msg.replace_last && elLogsOutput.textContent && job.logs.length <= 400) {
+              elLogsOutput.textContent += `\n${msg.line}`;
+            } else {
+              elLogsOutput.textContent = job.logs.join("\n");
+            }
             elLogsCount.textContent = `${job.logs.length} lines`;
             elLogsOutput.scrollTop = elLogsOutput.scrollHeight;
           }
@@ -752,24 +854,41 @@
       } else if (msg.type === "gallery_updated") {
         const item = msg.item;
         state.gallery = [item, ...state.gallery.filter((g) => g.id !== item.id)];
-        renderGallery();
+        const query = elGallerySearch.value.trim();
+        if (!query) {
+          const existing = elGalleryGrid.querySelector(`[data-id="${CSS.escape(item.id)}"]`);
+          if (existing) existing.remove();
+          elGalleryGrid.prepend(createGalleryCard(item));
+          elGalleryCount.textContent = String(state.gallery.length);
+          elEmptyGallery.hidden = true;
+        } else {
+          renderGallery();
+        }
       }
     };
   }
 
   // Event listeners
   elShowAllCmds.addEventListener("change", () => populateCommands(elCmdSelect.value));
-  elCmdSelect.addEventListener("change", () => onCommandChange());
+  elCmdSelect.addEventListener("change", () => {
+    onCommandChange();
+    saveComposerPrefs();
+  });
   elVariantSelect.addEventListener("change", () => {
     elCustomModelField.hidden = elVariantSelect.value !== "__custom__";
+    refreshQuantizeOptions();
     updateCliPreview();
+    saveComposerPrefs();
   });
 
   elForm.addEventListener("input", () => {
     syncPresetChipHighlight();
     updateCliPreview();
   });
-  elForm.addEventListener("change", updateCliPreview);
+  elForm.addEventListener("change", () => {
+    updateCliPreview();
+    saveComposerPrefs();
+  });
 
   elSizePresets.addEventListener("click", (e) => {
     const btn = e.target.closest(".chip");
@@ -867,7 +986,11 @@
     }
   });
 
-  elGallerySearch.addEventListener("input", renderGallery);
+  let searchDebounce = null;
+  elGallerySearch.addEventListener("input", () => {
+    clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(renderGallery, 120);
+  });
 
   elModalClose.addEventListener("click", closeModal);
   elModal.addEventListener("click", (e) => {
@@ -896,6 +1019,97 @@
       showToast("Failed to delete image");
     }
   });
+
+  // Electron Desktop integration (no-op in standard browser)
+  function initDesktopControls() {
+    const desktop = window.mfluxDesktop;
+    if (!desktop) return;
+
+    if (desktop.platform === "darwin") {
+      document.body.classList.add("is-electron-mac");
+    }
+
+    const btnOutputs = $("desktop-outputs-btn");
+    const btnSettings = $("desktop-settings-btn");
+    const btnStop = $("desktop-stop-btn");
+    const modal = $("settings-modal");
+    const btnClose = $("settings-close-btn");
+    const inpMfluxDir = $("cfg-mflux-dir");
+    const inpOutputDir = $("cfg-output-dir");
+    const inpPort = $("cfg-port");
+    const chkKeepBg = $("cfg-keep-bg");
+    const chkAutoStart = $("cfg-auto-start");
+    const chkOpenLogin = $("cfg-open-login");
+
+    btnOutputs.hidden = false;
+    btnSettings.hidden = false;
+    btnStop.hidden = false;
+
+    async function openSettingsModal() {
+      const cfg = await desktop.getSettings();
+      inpMfluxDir.value = cfg.mfluxDir || "";
+      inpOutputDir.value = cfg.outputDir || "";
+      inpPort.value = cfg.port || 7860;
+      chkKeepBg.checked = Boolean(cfg.keepInBackground);
+      chkAutoStart.checked = Boolean(cfg.autoStart);
+      chkOpenLogin.checked = Boolean(cfg.openAtLogin);
+      modal.hidden = false;
+    }
+
+    function readSettingsForm() {
+      return {
+        mfluxDir: inpMfluxDir.value.trim(),
+        outputDir: inpOutputDir.value.trim(),
+        port: parseInt(inpPort.value, 10) || 7860,
+        keepInBackground: chkKeepBg.checked,
+        autoStart: chkAutoStart.checked,
+        openAtLogin: chkOpenLogin.checked,
+      };
+    }
+
+    btnOutputs.addEventListener("click", () => desktop.openOutputsFolder());
+    btnSettings.addEventListener("click", openSettingsModal);
+    btnClose.addEventListener("click", () => {
+      modal.hidden = true;
+    });
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) modal.hidden = true;
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !modal.hidden) modal.hidden = true;
+    });
+
+    btnStop.addEventListener("click", async () => {
+      btnStop.disabled = true;
+      btnStop.textContent = "Stopping...";
+      await desktop.stopBackend();
+    });
+
+    $("cfg-pick-mflux").addEventListener("click", async () => {
+      const picked = await desktop.pickDirectory("Select local mflux repository", inpMfluxDir.value);
+      if (picked) inpMfluxDir.value = picked;
+    });
+    $("cfg-pick-output").addEventListener("click", async () => {
+      const picked = await desktop.pickDirectory("Select outputs folder", inpOutputDir.value);
+      if (picked) inpOutputDir.value = picked;
+    });
+    $("cfg-save-btn").addEventListener("click", async () => {
+      await desktop.saveSettings(readSettingsForm());
+      modal.hidden = true;
+      showToast("Settings saved");
+    });
+    $("cfg-save-restart-btn").addEventListener("click", async () => {
+      await desktop.saveSettings(readSettingsForm());
+      modal.hidden = true;
+      showToast("Restarting mflux backend...");
+      await desktop.restartBackend();
+    });
+    $("cfg-open-browser-btn").addEventListener("click", () => desktop.openInBrowser());
+
+    desktop.onOpenSettings(openSettingsModal);
+  }
+
+  initDesktopControls();
 
   // Boot
   loadInitialData()

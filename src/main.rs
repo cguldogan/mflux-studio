@@ -13,6 +13,7 @@ use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::AppConfig;
+use crate::gallery::GalleryStore;
 use crate::jobs::JobManager;
 
 #[tokio::main]
@@ -32,7 +33,8 @@ async fn main() -> Result<()> {
     if config.output_dir.is_relative() {
         config.output_dir = cwd.join(&config.output_dir);
     }
-    gallery::ensure_output_dir(&config.output_dir)?;
+
+    let gallery_store = GalleryStore::load(config.output_dir.clone())?;
 
     info!(
         mflux_dir = %config.mflux_dir.display(),
@@ -53,7 +55,7 @@ async fn main() -> Result<()> {
         "mflux discovery complete"
     );
 
-    let manager = JobManager::new(config.clone(), capabilities);
+    let manager = JobManager::new(config.clone(), capabilities, gallery_store);
     let app = routes::create_router(manager);
 
     let addr: SocketAddr = format!("{}:{}", config.host, config.port)

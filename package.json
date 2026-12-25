@@ -1,0 +1,48 @@
+{
+  "name": "mflux-studio",
+  "version": "0.2.0",
+  "description": "Local Electron + Rust desktop studio for generating images with mflux on Apple Silicon",
+  "main": "electron/main.js",
+  "license": "MIT",
+  "scripts": {
+    "build:backend": "cargo build --release",
+    "dev": "electron .",
+    "dev:bg": "electron . --background",
+    "start": "npm run build:backend && electron .",
+    "start:bg": "npm run build:backend && electron . --background",
+    "dist": "npm run build:backend && electron-builder --mac",
+    "dist:dir": "npm run build:backend && electron-builder --mac --dir"
+  },
+  "devDependencies": {
+    "electron": "^35.0.0",
+    "electron-builder": "^26.0.0"
+  },
+  "build": {
+    "appId": "com.mfluxstudio.app",
+    "productName": "mflux studio",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "target/release/mflux-studio",
+        "to": "bin/mflux-studio"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.graphics-design",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ]
+    }
+  }
+}

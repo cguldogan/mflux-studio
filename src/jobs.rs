@@ -14,7 +14,7 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::config::AppConfig;
-use crate::gallery::{self, GalleryItem};
+use crate::gallery::{GalleryItem, GalleryStore};
 use crate::mflux::{
     self, build_cli_args, build_native_command, format_shell_command, CapabilitiesPayload,
     GenerateRequest,
@@ -22,6 +22,7 @@ use crate::mflux::{
 
 const MAX_LOG_LINES: usize = 400;
 const MAX_JOB_HISTORY: usize = 50;
+const MAX_BATCH_COUNT: u32 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -41,6 +42,7 @@ pub struct JobRecord {
     pub cli_command: String,
     pub output_filename: String,
     pub image_url: Option<String>,
+    pub batch_count: u32,
     pub created_at: DateTime<Utc>,
     pub started_at: Option<DateTime<Utc>>,
     pub finished_at: Option<DateTime<Utc>>,
@@ -50,7 +52,7 @@ pub struct JobRecord {
     pub progress_pct: Option<f32>,
     pub stage: String,
     pub error: Option<String>,
-    pub logs: Vec<String>,
+    pub logs: VecDeque<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -62,6 +64,7 @@ pub enum ServerEvent {
     JobLog {
         job_id: String,
         line: String,
+        replace_last: bool,
     },
     JobProgress {
         job_id: String,
@@ -75,16 +78,23 @@ pub enum ServerEvent {
     },
 }
 
+struct ExpectedOutput {
+    seed: Option<i64>,
+    filename: String,
+    path: PathBuf,
+}
+
 struct QueuedTask {
     job_id: String,
     command_bin: PathBuf,
     args: Vec<String>,
-    output_path: PathBuf,
+    expected_outputs: Vec<ExpectedOutput>,
 }
 
 #[derive(Clone)]
 pub struct JobManager {
     pub config: AppConfig,
+    pub gallery: GalleryStore,
     capabilities: Arc<RwLock<CapabilitiesPayload>>,
     jobs: Arc<RwLock<HashMap<String, JobRecord>>>,
     job_order: Arc<RwLock<VecDeque<String>>>,
@@ -94,12 +104,17 @@ pub struct JobManager {
 }
 
 impl JobManager {
-    pub fn new(config: AppConfig, capabilities: CapabilitiesPayload) -> Self {
+    pub fn new(
+        config: AppConfig,
+        capabilities: CapabilitiesPayload,
+        gallery: GalleryStore,
+    ) -> Self {
         let (queue_tx, queue_rx) = mpsc::unbounded_channel();
         let (events_tx, _) = broadcast::channel(512);
 
         let manager = Self {
             config,
+            gallery,
             capabilities: Arc::new(RwLock::new(capabilities)),
             jobs: Arc::new(RwLock::new(HashMap::new())),
             job_order: Arc::new(RwLock::new(VecDeque::new())),
@@ -163,34 +178,80 @@ impl JobManager {
 
         let command_bin = self.config.command_bin(&cmd_spec.command);
         if !command_bin.exists() {
-            bail!(
-                "mflux executable not found at {}",
-                command_bin.display()
-            );
+            bail!("mflux executable not found at {}", command_bin.display());
         }
 
-        // Fill in a concrete random seed if none provided so users can always reproduce/remix!
-        if req.seed.is_none() && mflux::option_is_usable(&cmd_spec, "--seed") {
-            let random_seed = (Uuid::new_v4().as_u128() % 2_147_483_647) as i64;
-            req.seed = Some(random_seed);
-        }
+        let supports_seed = mflux::option_is_usable(&cmd_spec, "--seed");
+        let count = if supports_seed {
+            req.count.clamp(1, MAX_BATCH_COUNT)
+        } else {
+            1
+        };
+        req.count = count;
 
-        // Fill in default model if omitted for cleaner metadata display
+        // Build concrete seed list so every output is reproducible and multi-image batches
+        // run inside a single mflux process (loading model weights once!).
+        let seeds: Vec<i64> = if supports_seed {
+            if let Some(base_seed) = req.seed {
+                (0..count as i64).map(|i| base_seed.wrapping_add(i)).collect()
+            } else {
+                let mut generated = Vec::with_capacity(count as usize);
+                for _ in 0..count {
+                    generated.push((Uuid::new_v4().as_u128() % 2_147_483_647) as i64);
+                }
+                req.seed = generated.first().copied();
+                generated
+            }
+        } else {
+            Vec::new()
+        };
+
         if req.model.as_deref().map(str::trim).unwrap_or("").is_empty() {
             if let Some(def) = &cmd_spec.default_model {
                 req.model = Some(def.clone());
             }
         }
 
-        gallery::ensure_output_dir(&self.config.output_dir)?;
-
         let id = Uuid::new_v4().to_string();
         let short_id = &id[..8];
         let now = Utc::now();
-        let output_filename = format!("{}_{}.png", now.format("%Y%m%d_%H%M%S"), short_id);
-        let output_path = self.config.output_dir.join(&output_filename);
+        let ts = now.format("%Y%m%d_%H%M%S");
+        let output_dir = self.gallery.output_dir();
 
-        let args = build_cli_args(&cmd_spec, &req, &output_path)?;
+        let (output_template, expected_outputs) = if count > 1 && seeds.len() > 1 {
+            let tpl = output_dir
+                .join(format!("{ts}_{short_id}_s{{seed}}.png"))
+                .to_string_lossy()
+                .to_string();
+            let outs = seeds
+                .iter()
+                .map(|&s| {
+                    let filename = format!("{ts}_{short_id}_s{s}.png");
+                    let path = output_dir.join(&filename);
+                    ExpectedOutput {
+                        seed: Some(s),
+                        filename,
+                        path,
+                    }
+                })
+                .collect();
+            (tpl, outs)
+        } else {
+            let filename = format!("{ts}_{short_id}.png");
+            let path = output_dir.join(&filename);
+            let tpl = path.to_string_lossy().to_string();
+            (
+                tpl,
+                vec![ExpectedOutput {
+                    seed: seeds.first().copied(),
+                    filename,
+                    path,
+                }],
+            )
+        };
+
+        let primary_filename = expected_outputs[0].filename.clone();
+        let args = build_cli_args(&cmd_spec, &req, &seeds, &output_template)?;
         let cli_command = format_shell_command(&cmd_spec.command, &args);
 
         let record = JobRecord {
@@ -198,8 +259,9 @@ impl JobManager {
             status: JobStatus::Queued,
             request: req,
             cli_command,
-            output_filename,
+            output_filename: primary_filename,
             image_url: None,
+            batch_count: count,
             created_at: now,
             started_at: None,
             finished_at: None,
@@ -209,7 +271,7 @@ impl JobManager {
             progress_pct: None,
             stage: "Queued".to_string(),
             error: None,
-            logs: Vec::new(),
+            logs: VecDeque::new(),
         };
 
         {
@@ -240,7 +302,7 @@ impl JobManager {
                 job_id: id,
                 command_bin,
                 args,
-                output_path,
+                expected_outputs,
             })
             .map_err(|_| anyhow::anyhow!("job worker channel closed"))?;
 
@@ -284,7 +346,6 @@ impl JobManager {
 
     async fn run_worker(self, mut rx: mpsc::UnboundedReceiver<QueuedTask>) {
         while let Some(task) = rx.recv().await {
-            // Skip if cancelled while waiting in queue
             {
                 let jobs = self.jobs.read().await;
                 if let Some(job) = jobs.get(&task.job_id) {
@@ -323,13 +384,18 @@ impl JobManager {
             }
         }
 
-        info!(job_id = %job_id, bin = %task.command_bin.display(), "starting mflux generation");
+        info!(
+            job_id = %job_id,
+            bin = %task.command_bin.display(),
+            batch = task.expected_outputs.len(),
+            "starting mflux generation"
+        );
 
         let mut cmd = build_native_command(&task.command_bin);
         cmd.args(&task.args)
             .current_dir(&self.config.mflux_dir)
             .env("PYTHONUNBUFFERED", "1")
-            .env("TQDM_MININTERVAL", "0.1")
+            .env("TQDM_MININTERVAL", "0.15")
             .env("COLUMNS", "120")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -338,8 +404,12 @@ impl JobManager {
         let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(err) => {
-                self.finish_failed(&job_id, format!("Failed to spawn mflux: {err}"), started_instant)
-                    .await;
+                self.finish_failed(
+                    &job_id,
+                    format!("Failed to spawn mflux: {err}"),
+                    started_instant,
+                )
+                .await;
                 self.cancel_signals.lock().await.remove(&job_id);
                 return;
             }
@@ -347,7 +417,6 @@ impl JobManager {
 
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-
         let (line_tx, mut line_rx) = mpsc::unbounded_channel::<String>();
 
         let mut reader_handles = Vec::new();
@@ -365,7 +434,6 @@ impl JobManager {
         }
         drop(line_tx);
 
-        // Process live output lines concurrently with waiting for child exit / cancellation
         let log_manager = self.clone();
         let log_job_id = job_id.clone();
         let log_task = tokio::spawn(async move {
@@ -393,7 +461,9 @@ impl JobManager {
         self.cancel_signals.lock().await.remove(&job_id);
 
         if was_cancelled {
-            let _ = std::fs::remove_file(&task.output_path);
+            for out in &task.expected_outputs {
+                let _ = tokio::fs::remove_file(&out.path).await;
+            }
             let mut jobs = self.jobs.write().await;
             if let Some(job) = jobs.get_mut(&job_id) {
                 job.status = JobStatus::Cancelled;
@@ -409,13 +479,16 @@ impl JobManager {
 
         match exit_result {
             Some(Ok(status)) if status.success() => {
-                if !task.output_path.exists() {
+                let existing: Vec<&ExpectedOutput> = task
+                    .expected_outputs
+                    .iter()
+                    .filter(|o| o.path.exists())
+                    .collect();
+
+                if existing.is_empty() {
                     self.finish_failed(
                         &job_id,
-                        format!(
-                            "mflux exited cleanly but expected output file {} was not created",
-                            task.output_path.display()
-                        ),
+                        "mflux exited cleanly but no expected output image was created".to_string(),
                         started_instant,
                     )
                     .await;
@@ -424,8 +497,58 @@ impl JobManager {
 
                 let duration = started_instant.elapsed().as_secs_f64();
                 let finished_at = Utc::now();
+                let per_image_duration = duration / existing.len() as f64;
 
-                let gallery_item = {
+                let base_req = {
+                    let jobs = self.jobs.read().await;
+                    jobs.get(&job_id)
+                        .map(|j| (j.request.clone(), j.cli_command.clone()))
+                };
+
+                let mut saved_items = Vec::new();
+                if let Some((req, cli_command)) = base_req {
+                    for (idx, out) in existing.iter().enumerate() {
+                        let item_id = if existing.len() == 1 {
+                            job_id.clone()
+                        } else {
+                            format!("{job_id}-{}", idx + 1)
+                        };
+                        let mut item_req = req.clone();
+                        item_req.seed = out.seed;
+                        item_req.count = 1;
+
+                        let candidate = GalleryItem {
+                            id: item_id,
+                            filename: out.filename.clone(),
+                            image_url: format!("/api/images/{}", out.filename),
+                            thumb_url: format!("/api/thumbs/{}", out.filename),
+                            created_at: finished_at,
+                            duration_secs: Some(per_image_duration),
+                            command: req.command.clone(),
+                            model: req.model.clone(),
+                            prompt: req.prompt.clone(),
+                            negative_prompt: req.negative_prompt.clone(),
+                            width: req.width,
+                            height: req.height,
+                            steps: req.steps,
+                            guidance: req.guidance,
+                            seed: out.seed,
+                            quantize: req.quantize.clone(),
+                            cli_command: cli_command.clone(),
+                            request: Some(item_req),
+                        };
+
+                        match self.gallery.insert(candidate).await {
+                            Ok(saved) => saved_items.push(saved),
+                            Err(err) => {
+                                error!(job_id = %job_id, error = %err, "failed to save gallery item");
+                            }
+                        }
+                    }
+                }
+
+                let last_item = saved_items.last().cloned();
+                {
                     let mut jobs = self.jobs.write().await;
                     if let Some(job) = jobs.get_mut(&job_id) {
                         job.status = JobStatus::Completed;
@@ -433,46 +556,26 @@ impl JobManager {
                         job.finished_at = Some(finished_at);
                         job.duration_secs = Some(duration);
                         job.progress_pct = Some(100.0);
-                        let url = format!("/api/images/{}", job.output_filename);
-                        job.image_url = Some(url.clone());
-
-                        let item = GalleryItem {
-                            id: job.id.clone(),
-                            filename: job.output_filename.clone(),
-                            image_url: url,
-                            created_at: finished_at,
-                            duration_secs: Some(duration),
-                            command: job.request.command.clone(),
-                            model: job.request.model.clone(),
-                            prompt: job.request.prompt.clone(),
-                            negative_prompt: job.request.negative_prompt.clone(),
-                            width: job.request.width,
-                            height: job.request.height,
-                            steps: job.request.steps,
-                            guidance: job.request.guidance,
-                            seed: job.request.seed,
-                            quantize: job.request.quantize.clone(),
-                            cli_command: job.cli_command.clone(),
-                            request: Some(job.request.clone()),
-                        };
-
+                        if let Some(ref last) = last_item {
+                            job.output_filename = last.filename.clone();
+                            job.image_url = Some(last.image_url.clone());
+                        }
                         let _ = self
                             .events_tx
                             .send(ServerEvent::JobUpdated { job: job.clone() });
-                        Some(item)
-                    } else {
-                        None
                     }
-                };
+                }
 
-                if let Some(item) = gallery_item {
-                    if let Err(err) = gallery::write_sidecar(&self.config.output_dir, &item) {
-                        error!(job_id = %job_id, error = %err, "failed to save gallery sidecar");
-                    }
+                for item in saved_items {
                     let _ = self.events_tx.send(ServerEvent::GalleryUpdated { item });
                 }
 
-                info!(job_id = %job_id, duration_secs = duration, "generation completed");
+                info!(
+                    job_id = %job_id,
+                    images = existing.len(),
+                    duration_secs = duration,
+                    "generation completed"
+                );
             }
             Some(Ok(status)) => {
                 let code = status
@@ -521,17 +624,34 @@ impl JobManager {
 
         let parsed_progress = parse_progress(&cleaned);
         let inferred_stage = infer_stage(&cleaned);
+        let is_tqdm_bar = parsed_progress.is_some() || cleaned.contains("%|");
+
+        let mut should_emit_log = true;
+        let mut replace_last = false;
 
         {
             let mut jobs = self.jobs.write().await;
             if let Some(job) = jobs.get_mut(job_id) {
-                // Avoid spamming identical consecutive tqdm lines in log history
-                let is_duplicate = job.logs.last().map(|l| l == &cleaned).unwrap_or(false);
-                if !is_duplicate {
-                    if job.logs.len() >= MAX_LOG_LINES {
-                        job.logs.remove(0);
+                let last_is_same = job.logs.back().map(|l| l == &cleaned).unwrap_or(false);
+                if last_is_same {
+                    should_emit_log = false;
+                } else {
+                    let last_is_tqdm = job
+                        .logs
+                        .back()
+                        .map(|l| l.contains("%|"))
+                        .unwrap_or(false);
+                    if is_tqdm_bar && last_is_tqdm {
+                        if let Some(back) = job.logs.back_mut() {
+                            *back = cleaned.clone();
+                            replace_last = true;
+                        }
+                    } else {
+                        if job.logs.len() >= MAX_LOG_LINES {
+                            job.logs.pop_front();
+                        }
+                        job.logs.push_back(cleaned.clone());
                     }
-                    job.logs.push(cleaned.clone());
                 }
 
                 if let Some((step, total, pct)) = parsed_progress {
@@ -547,10 +667,13 @@ impl JobManager {
             }
         }
 
-        let _ = self.events_tx.send(ServerEvent::JobLog {
-            job_id: job_id.to_string(),
-            line: cleaned,
-        });
+        if should_emit_log {
+            let _ = self.events_tx.send(ServerEvent::JobLog {
+                job_id: job_id.to_string(),
+                line: cleaned,
+                replace_last,
+            });
+        }
 
         if let Some((step, total, pct)) = parsed_progress {
             let stage = inferred_stage.unwrap_or_else(|| format!("Denoising {step}/{total}"));
@@ -568,8 +691,8 @@ impl JobManager {
 /// Reads an async stream and emits lines split on EITHER `\n` or `\r` so tqdm progress bars
 /// update in real time without waiting for a newline.
 async fn stream_lines<R: AsyncRead + Unpin>(mut reader: R, tx: mpsc::UnboundedSender<String>) {
-    let mut buf = [0u8; 2048];
-    let mut current = Vec::new();
+    let mut buf = [0u8; 4096];
+    let mut current = Vec::with_capacity(256);
     loop {
         match reader.read(&mut buf).await {
             Ok(0) => {
@@ -604,8 +727,6 @@ fn strip_ansi(input: &str) -> String {
 }
 
 fn parse_progress(line: &str) -> Option<(u32, u32, f32)> {
-    // Match tqdm bars like: ` 44%|████▍     | 4/9 [00:12<00:15, ...]`
-    // Ignore HuggingFace byte downloads like `12.3M/1.2G` by requiring plain integer counts.
     static TQDM_RE: OnceLock<Regex> = OnceLock::new();
     let re = TQDM_RE
         .get_or_init(|| Regex::new(r"(\d{1,3})%\|[^|]*\|\s*(\d+)/(\d+)\s*\[").unwrap());

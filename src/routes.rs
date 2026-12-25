@@ -1,13 +1,14 @@
 use std::convert::Infallible;
 use std::time::Duration;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use futures_util::stream::Stream;
+use serde::Deserialize;
 use serde_json::json;
 use tokio_stream::wrappers::BroadcastStream;
 use tokio_stream::StreamExt;
@@ -20,6 +21,12 @@ use crate::mflux::GenerateRequest;
 const INDEX_HTML: &str = include_str!("../web/index.html");
 const STYLES_CSS: &str = include_str!("../web/styles.css");
 const APP_JS: &str = include_str!("../web/app.js");
+
+#[derive(Deserialize)]
+struct GalleryQuery {
+    offset: Option<usize>,
+    limit: Option<usize>,
+}
 
 pub fn create_router(manager: JobManager) -> Router {
     Router::new()
@@ -39,6 +46,7 @@ pub fn create_router(manager: JobManager) -> Router {
         .route("/api/gallery", get(list_gallery))
         .route("/api/gallery/{id}", delete(delete_gallery_item))
         .route("/api/images/{filename}", get(serve_image))
+        .route("/api/thumbs/{filename}", get(serve_thumbnail))
         .layer(CorsLayer::permissive())
         .with_state(manager)
 }
@@ -141,18 +149,19 @@ async fn sse_events(
     )
 }
 
-async fn list_gallery(State(manager): State<JobManager>) -> Response {
-    match gallery::list_gallery(&manager.config.output_dir) {
-        Ok(items) => Json(items).into_response(),
-        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, err.to_string()),
-    }
+async fn list_gallery(
+    State(manager): State<JobManager>,
+    Query(q): Query<GalleryQuery>,
+) -> impl IntoResponse {
+    let items = manager.gallery.list(q.offset, q.limit).await;
+    Json(items)
 }
 
 async fn delete_gallery_item(
     State(manager): State<JobManager>,
     Path(id): Path<String>,
 ) -> Response {
-    match gallery::delete_gallery_item(&manager.config.output_dir, &id) {
+    match manager.gallery.delete(&id).await {
         Ok(true) => Json(json!({ "deleted": id })).into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, format!("gallery item {id} not found")),
         Err(err) => api_error(StatusCode::BAD_REQUEST, err.to_string()),
@@ -166,7 +175,7 @@ async fn serve_image(
     let Ok(safe_name) = gallery::sanitize_filename(&filename) else {
         return api_error(StatusCode::BAD_REQUEST, "invalid filename".to_string());
     };
-    let path = manager.config.output_dir.join(safe_name);
+    let path = manager.gallery.output_dir().join(safe_name);
     let Ok(bytes) = tokio::fs::read(&path).await else {
         return api_error(StatusCode::NOT_FOUND, "image not found".to_string());
     };
@@ -190,6 +199,23 @@ async fn serve_image(
         bytes,
     )
         .into_response()
+}
+
+async fn serve_thumbnail(
+    State(manager): State<JobManager>,
+    Path(filename): Path<String>,
+) -> Response {
+    match manager.gallery.get_or_create_thumbnail(&filename).await {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => serve_image(State(manager), Path(filename)).await,
+    }
 }
 
 fn api_error(status: StatusCode, message: String) -> Response {

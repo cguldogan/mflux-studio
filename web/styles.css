@@ -48,6 +48,18 @@ html, body {
   border-bottom: 1px solid var(--border);
 }
 
+body.is-electron-mac .topbar {
+  padding-left: 84px;
+  -webkit-app-region: drag;
+}
+
+body.is-electron-mac .topbar button,
+body.is-electron-mac .topbar a,
+body.is-electron-mac .topbar input,
+body.is-electron-mac .topbar select {
+  -webkit-app-region: no-drag;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -878,6 +890,28 @@ kbd {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
+}
+
+.modal-dialog-sm {
+  max-width: 560px;
+}
+
+.settings-modal-body {
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.settings-modal-body h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.settings-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 /* Toast */

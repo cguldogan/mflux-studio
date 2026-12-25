@@ -113,6 +113,10 @@ pub struct ModelVariant {
     pub mflux_repo_stem: Option<String>,
     #[serde(default)]
     pub cached: bool,
+    /// Specific `-q` values whose weights are already present in the local HF cache
+    /// (e.g., `"none"` for upstream weights, `"4"`, `"6"`, `"8"`, `"bf16"` for mflux-community repos).
+    #[serde(default)]
+    pub cached_quantizations: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -139,6 +143,10 @@ pub struct OptionSpec {
     pub condition: Option<String>,
 }
 
+fn default_batch_count() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GenerateRequest {
     pub command: String,
@@ -159,6 +167,9 @@ pub struct GenerateRequest {
     pub guidance: Option<f64>,
     #[serde(default)]
     pub seed: Option<i64>,
+    /// Number of images to generate in a single model load (1..=8)
+    #[serde(default = "default_batch_count")]
+    pub count: u32,
     #[serde(default)]
     pub quantize: Option<String>,
     #[serde(default)]
@@ -221,22 +232,25 @@ pub async fn discover_capabilities(config: &AppConfig) -> Result<CapabilitiesPay
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
-    // Find the first '{' in case a library printed a startup notice to stdout
     let json_start = stdout
         .find('{')
         .context("mflux discovery returned no JSON object")?;
     let mut payload: CapabilitiesPayload = serde_json::from_str(&stdout[json_start..])
         .context("failed to parse mflux capabilities JSON")?;
 
-    let cached_entries = scan_hf_cache(&config.resolved_hf_cache_dir());
+    let cache_dir = config.resolved_hf_cache_dir();
+    let cached_entries = tokio::task::spawn_blocking(move || scan_hf_cache(&cache_dir))
+        .await
+        .unwrap_or_default();
 
     for cmd in &mut payload.commands {
         cmd.category = classify_command(cmd).to_string();
         let mut any_cached = false;
         for variant in &mut cmd.model_variants {
-            let is_cached = is_variant_cached(variant, &cached_entries);
-            variant.cached = is_cached;
-            if is_cached {
+            let quants = detect_cached_quantizations(variant, &cached_entries);
+            variant.cached = !quants.is_empty();
+            variant.cached_quantizations = quants;
+            if variant.cached {
                 any_cached = true;
             }
         }
@@ -261,20 +275,34 @@ fn scan_hf_cache(cache_dir: &Path) -> HashSet<String> {
     set
 }
 
-fn is_variant_cached(variant: &ModelVariant, cached_entries: &HashSet<String>) -> bool {
+fn detect_cached_quantizations(
+    variant: &ModelVariant,
+    cached_entries: &HashSet<String>,
+) -> Vec<String> {
+    let mut found = Vec::new();
+
+    if let Some(stem) = &variant.mflux_repo_stem {
+        let stem_lower = stem.to_lowercase();
+        for bits in ["8", "6", "5", "4", "3"] {
+            let key = format!("mflux-community--{stem_lower}-mflux-q{bits}");
+            if cached_entries.contains(&key) {
+                found.push(bits.to_string());
+            }
+        }
+        let bf16_key = format!("mflux-community--{stem_lower}-mflux-bf16");
+        if cached_entries.contains(&bf16_key) {
+            found.push("bf16".to_string());
+        }
+    }
+
     if let Some(repo) = &variant.repo {
         let normalized = repo.replace('/', "--").to_lowercase();
         if cached_entries.contains(&normalized) {
-            return true;
+            found.push("none".to_string());
         }
     }
-    if let Some(stem) = &variant.mflux_repo_stem {
-        let prefix = format!("mflux-community--{}-mflux-q", stem.to_lowercase());
-        if cached_entries.iter().any(|entry| entry.starts_with(&prefix)) {
-            return true;
-        }
-    }
-    false
+
+    found
 }
 
 fn classify_command(cmd: &CommandSpec) -> &'static str {
@@ -322,10 +350,12 @@ pub fn option_is_usable(cmd: &CommandSpec, flag: &str) -> bool {
 }
 
 /// Validates the request against the discovered CommandSpec and builds the CLI argument vector.
+/// Supports passing multiple `seeds` in one invocation so mflux loads model weights once per batch.
 pub fn build_cli_args(
     cmd: &CommandSpec,
     req: &GenerateRequest,
-    output_path: &Path,
+    seeds: &[i64],
+    output_template: &str,
 ) -> Result<Vec<String>> {
     let prompt = req.prompt.trim();
     if prompt.is_empty() {
@@ -341,7 +371,6 @@ pub fn build_cli_args(
             args.push(model.to_string());
         }
     } else if cmd.command == "mflux-generate" {
-        // Classic `mflux-generate` requires --model to know dev vs schnell
         args.push("--model".to_string());
         args.push("schnell".to_string());
     }
@@ -415,10 +444,10 @@ pub fn build_cli_args(
         }
     }
 
-    // --seed
-    if let Some(seed) = req.seed {
-        if option_is_usable(cmd, "--seed") {
-            args.push("--seed".to_string());
+    // --seed (1 or N seeds in a single invocation)
+    if !seeds.is_empty() && option_is_usable(cmd, "--seed") {
+        args.push("--seed".to_string());
+        for seed in seeds {
             args.push(seed.to_string());
         }
     }
@@ -507,9 +536,9 @@ pub fn build_cli_args(
         args.push(arg.clone());
     }
 
-    // Always write to our managed output path
+    // Always write to our managed output path / template
     args.push("--output".to_string());
-    args.push(output_path.to_string_lossy().to_string());
+    args.push(output_template.to_string());
 
     Ok(args)
 }
@@ -574,6 +603,7 @@ mod tests {
                 ("--prompt", "honored"),
                 ("--width", "honored"),
                 ("--height", "honored"),
+                ("--seed", "honored"),
                 ("--guidance", "ignored"),
                 ("--quantize", "honored"),
                 ("--output", "honored"),
@@ -590,6 +620,7 @@ mod tests {
             steps: None,
             guidance: Some(4.0),
             seed: Some(42),
+            count: 2,
             quantize: Some("8".to_string()),
             scheduler: None,
             compute_precision: None,
@@ -602,10 +633,30 @@ mod tests {
             extra_args: vec!["--output".to_string(), "/tmp/evil.png".to_string()],
         };
 
-        let args = build_cli_args(&cmd, &req, Path::new("/out/test.png")).unwrap();
+        let args = build_cli_args(&cmd, &req, &[42, 43], "/out/test_s{seed}.png").unwrap();
         assert!(!args.contains(&"--guidance".to_string()));
         assert!(!args.contains(&"--negative-prompt".to_string()));
         assert!(args.contains(&"--quantize".to_string()));
-        assert_eq!(args.last().unwrap(), "/out/test.png");
+        assert!(args.contains(&"42".to_string()));
+        assert!(args.contains(&"43".to_string()));
+        assert_eq!(args.last().unwrap(), "/out/test_s{seed}.png");
+    }
+
+    #[test]
+    fn detects_per_quantization_cache_levels() {
+        let variant = ModelVariant {
+            name: "flux2-klein-4b".to_string(),
+            repo: Some("black-forest-labs/FLUX.2-klein-4B".to_string()),
+            supports_guidance: Some(false),
+            mflux_repo_stem: Some("flux2-klein-4b".to_string()),
+            cached: false,
+            cached_quantizations: vec![],
+        };
+        let mut cache = HashSet::new();
+        cache.insert("black-forest-labs--flux.2-klein-4b".to_string());
+        cache.insert("mflux-community--flux2-klein-4b-mflux-q8".to_string());
+
+        let quants = detect_cached_quantizations(&variant, &cache);
+        assert_eq!(quants, vec!["8".to_string(), "none".to_string()]);
     }
 }

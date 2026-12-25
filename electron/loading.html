@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>mflux studio</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --panel: #141925;
+      --input: #0e121a;
+      --border: #252f42;
+      --text: #eef2ff;
+      --muted: #93a0b8;
+      --accent: #7c6cff;
+      --accent-hover: #8f82ff;
+      --danger: #f87171;
+      --success: #34d399;
+      --warning: #fbbf24;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      font-size: 14px;
+      -webkit-font-smoothing: antialiased;
+    }
+    .drag-bar {
+      height: 36px;
+      -webkit-app-region: drag;
+    }
+    .wrap {
+      min-height: calc(100% - 36px);
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+    .card {
+      width: 100%;
+      max-width: 640px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .mark {
+      width: 38px;
+      height: 38px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #7c6cff, #38bdf8);
+      color: #0b0d12;
+      font-weight: 800;
+      font-size: 20px;
+      display: grid;
+      place-items: center;
+    }
+    h1 { margin: 0; font-size: 18px; }
+    .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--input);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--warning);
+    }
+    .pill.running .dot { background: var(--success); }
+    .pill.error .dot { background: var(--danger); }
+    .pill.stopped .dot { background: var(--muted); }
+    .error-box {
+      background: rgba(248, 113, 113, 0.12);
+      border: 1px solid rgba(248, 113, 113, 0.35);
+      color: #fecaca;
+      border-radius: 10px;
+      padding: 11px 13px;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+    .settings-grid {
+      display: grid;
+      gap: 10px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    label {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+    .row {
+      display: flex;
+      gap: 8px;
+    }
+    input[type="text"], input[type="number"] {
+      flex: 1;
+      background: var(--input);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 13px;
+      font-family: inherit;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .btn {
+      border: 1px solid transparent;
+      border-radius: 8px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .btn-primary { background: var(--accent); color: #fff; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-ghost { background: transparent; color: var(--text); border-color: var(--border); }
+    .btn-ghost:hover { background: rgba(255,255,255,0.05); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    pre {
+      margin: 0;
+      padding: 12px;
+      background: #080a0f;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: #a9b8d4;
+      font-family: "SF Mono", ui-monospace, Menlo, monospace;
+      font-size: 11.5px;
+      line-height: 1.45;
+      max-height: 180px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="drag-bar"></div>
+  <div class="wrap">
+    <div class="card">
+      <div class="head">
+        <div class="brand">
+          <div class="mark">m</div>
+          <div>
+            <h1>mflux studio</h1>
+            <div class="sub">Local background server for Apple Silicon image generation</div>
+          </div>
+        </div>
+        <div class="pill" id="status-pill">
+          <span class="dot"></span>
+          <span id="status-text">Starting...</span>
+        </div>
+      </div>
+
+      <div class="error-box" id="error-box" hidden></div>
+
+      <div class="settings-grid">
+        <div class="field">
+          <label for="mflux-dir">Local mflux repository (with <code>.venv</code>)</label>
+          <div class="row">
+            <input type="text" id="mflux-dir" placeholder="/path/to/mflux" />
+            <button type="button" class="btn btn-ghost" id="pick-mflux-btn">Browse…</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="output-dir">Outputs directory</label>
+          <div class="row">
+            <input type="text" id="output-dir" />
+            <button type="button" class="btn btn-ghost" id="pick-output-btn">Browse…</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button type="button" class="btn btn-primary" id="start-btn">Start mflux Backend</button>
+        <button type="button" class="btn btn-ghost" id="save-btn">Save Paths</button>
+      </div>
+
+      <pre id="logs">Waiting for mflux-studio backend...</pre>
+    </div>
+  </div>
+
+  <script>
+    const api = window.mfluxDesktop;
+    const elPill = document.getElementById("status-pill");
+    const elStatusText = document.getElementById("status-text");
+    const elError = document.getElementById("error-box");
+    const elMfluxDir = document.getElementById("mflux-dir");
+    const elOutputDir = document.getElementById("output-dir");
+    const elStartBtn = document.getElementById("start-btn");
+    const elSaveBtn = document.getElementById("save-btn");
+    const elLogs = document.getElementById("logs");
+
+    function renderStatus(status) {
+      elPill.className = "pill " + status.state;
+      const labels = {
+        starting: "Starting mflux...",
+        running: "Running",
+        stopping: "Stopping...",
+        stopped: "Stopped",
+        error: "Error",
+      };
+      elStatusText.textContent = labels[status.state] || status.state;
+      elStartBtn.disabled = status.state === "starting" || status.state === "stopping";
+      elStartBtn.textContent =
+        status.state === "starting" ? "Starting..." : "Start mflux Backend";
+
+      if (status.error) {
+        elError.hidden = false;
+        elError.textContent = status.error;
+      } else {
+        elError.hidden = true;
+      }
+
+      if (status.logs && status.logs.length) {
+        elLogs.textContent = status.logs.join("\n");
+        elLogs.scrollTop = elLogs.scrollHeight;
+      }
+    }
+
+    async function init() {
+      const [settings, status] = await Promise.all([
+        api.getSettings(),
+        api.getBackendStatus(),
+      ]);
+      elMfluxDir.value = settings.mfluxDir || "";
+      elOutputDir.value = settings.outputDir || "";
+      renderStatus(status);
+
+      api.onBackendStatus(renderStatus);
+      api.onBackendLog((line) => {
+        elLogs.textContent = (elLogs.textContent ? elLogs.textContent + "\n" : "") + line;
+        elLogs.scrollTop = elLogs.scrollHeight;
+      });
+    }
+
+    document.getElementById("pick-mflux-btn").addEventListener("click", async () => {
+      const picked = await api.pickDirectory("Select local mflux repository", elMfluxDir.value);
+      if (picked) elMfluxDir.value = picked;
+    });
+
+    document.getElementById("pick-output-btn").addEventListener("click", async () => {
+      const picked = await api.pickDirectory("Select outputs folder", elOutputDir.value);
+      if (picked) elOutputDir.value = picked;
+    });
+
+    elSaveBtn.addEventListener("click", async () => {
+      await api.saveSettings({
+        mfluxDir: elMfluxDir.value.trim(),
+        outputDir: elOutputDir.value.trim(),
+      });
+    });
+
+    elStartBtn.addEventListener("click", async () => {
+      await api.saveSettings({
+        mfluxDir: elMfluxDir.value.trim(),
+        outputDir: elOutputDir.value.trim(),
+      });
+      await api.startBackend();
+    });
+
+    init();
+  </script>
+</body>
+</html>
