@@ -4,15 +4,21 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>mflux studio</title>
+  <link rel="icon" type="image/png" href="/favicon.png" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-mark">m</div>
+      <img src="/favicon.png" alt="mflux studio" class="brand-mark" />
       <div>
         <div class="brand-title">mflux studio</div>
         <div class="brand-sub" id="mflux-meta">Connecting to local mflux...</div>
+      </div>
+      <div class="project-bar" title="Active project workspace">
+        <select id="project-select" class="project-select" aria-label="Active project"></select>
+        <button type="button" class="btn btn-ghost btn-xs" id="new-project-btn" title="Create new project workspace">+ New</button>
+        <button type="button" class="btn btn-ghost btn-xs" id="manage-projects-btn" title="Manage projects (rename, clear, delete)">Manage</button>
       </div>
     </div>
     <div class="topbar-actions">
@@ -278,15 +284,20 @@
       <section class="gallery-section">
         <div class="gallery-header">
           <div class="gallery-title-group">
-            <h2>History Gallery</h2>
+            <h2 id="gallery-heading">History Gallery</h2>
             <span class="badge badge-muted" id="gallery-count">0</span>
           </div>
-          <input
-            type="search"
-            id="gallery-search"
-            class="search-input"
-            placeholder="Filter by prompt, model, or seed..."
-          />
+          <div class="gallery-header-actions">
+            <input
+              type="search"
+              id="gallery-search"
+              class="search-input"
+              placeholder="Filter by prompt, model, or seed..."
+            />
+            <button type="button" class="btn btn-ghost btn-sm" id="clear-project-btn" hidden title="Delete all images in the current project">
+              Clear Project
+            </button>
+          </div>
         </div>
 
         <div class="gallery-grid" id="gallery-grid"></div>
@@ -320,6 +331,11 @@
           <div class="modal-label">CLI Command</div>
           <pre class="modal-cli" id="modal-cli"></pre>
 
+          <div class="modal-move-row" id="modal-move-row" hidden>
+            <select id="modal-move-select" aria-label="Move to project"></select>
+            <button type="button" class="btn btn-ghost btn-sm" id="modal-move-btn">Move</button>
+          </div>
+
           <div class="modal-actions">
             <button type="button" class="btn btn-primary btn-sm" id="modal-remix-btn">Remix Settings</button>
             <button type="button" class="btn btn-ghost btn-sm" id="modal-copy-cli-btn">Copy CLI</button>
@@ -327,6 +343,30 @@
             <button type="button" class="btn btn-danger btn-sm" id="modal-delete-btn">Delete</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Projects / Workspaces Modal -->
+  <div class="modal-backdrop" id="projects-modal" hidden>
+    <div class="modal-dialog modal-dialog-sm">
+      <button type="button" class="modal-close" id="projects-close-btn" aria-label="Close">×</button>
+      <div class="settings-modal-body">
+        <h2>Projects &amp; Workspaces</h2>
+        <p class="hint">Keep separate galleries and folders per project. Existing images live in <strong>Default</strong>.</p>
+
+        <form id="create-project-form" class="input-with-btn">
+          <input
+            type="text"
+            id="new-project-name"
+            maxlength="64"
+            placeholder="New project name (e.g. Product Shots, Portraits)..."
+            required
+          />
+          <button type="submit" class="btn btn-primary btn-sm">Create</button>
+        </form>
+
+        <div class="projects-list" id="projects-list"></div>
       </div>
     </div>
   </div>

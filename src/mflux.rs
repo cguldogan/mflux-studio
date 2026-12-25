@@ -152,6 +152,8 @@ pub struct GenerateRequest {
     pub command: String,
     pub prompt: String,
     #[serde(default)]
+    pub project_id: Option<String>,
+    #[serde(default)]
     pub negative_prompt: Option<String>,
     #[serde(default)]
     pub model: Option<String>,
@@ -612,6 +614,7 @@ mod tests {
         let req = GenerateRequest {
             command: cmd.command.clone(),
             prompt: "A red fox in snow".to_string(),
+            project_id: None,
             negative_prompt: Some("blurry".to_string()),
             model: None,
             base_model: None,

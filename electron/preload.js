@@ -10,7 +10,7 @@ contextBridge.exposeInMainWorld("mfluxDesktop", {
   saveSettings: (partial) => ipcRenderer.invoke("settings:save", partial),
   pickDirectory: (title, defaultPath) =>
     ipcRenderer.invoke("dialog:pickDirectory", { title, defaultPath }),
-  openOutputsFolder: () => ipcRenderer.invoke("shell:openOutputs"),
+  openOutputsFolder: (dirPath) => ipcRenderer.invoke("shell:openOutputs", dirPath || null),
   openInBrowser: () => ipcRenderer.invoke("shell:openInBrowser"),
   onBackendStatus: (callback) => {
     const listener = (_event, status) => callback(status);

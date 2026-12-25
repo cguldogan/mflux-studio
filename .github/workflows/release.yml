@@ -1,0 +1,167 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and publish (e.g. v0.2.0; defaults to v<package.json version>)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-macos-arm64:
+    name: Build & Release (macOS arm64)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Verify version metadata
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          CARGO_VERSION=$(awk '
+            /^\[package\]/ { in_pkg = 1; next }
+            /^\[/ { in_pkg = 0 }
+            in_pkg && /^version[[:space:]]*=/ {
+              gsub(/.*=[[:space:]]*"/, "")
+              gsub(/".*/, "")
+              print
+              exit
+            }
+          ' Cargo.toml)
+
+          echo "package.json version: ${PKG_VERSION}"
+          echo "Cargo.toml version:   ${CARGO_VERSION}"
+
+          if [ -z "${PKG_VERSION}" ] || [ -z "${CARGO_VERSION}" ]; then
+            echo "Error: Could not read version from package.json or Cargo.toml" >&2
+            exit 1
+          fi
+
+          if [ "${PKG_VERSION}" != "${CARGO_VERSION}" ]; then
+            echo "Error: package.json (${PKG_VERSION}) and Cargo.toml (${CARGO_VERSION}) versions do not match" >&2
+            exit 1
+          fi
+
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            TAG_VERSION="${TAG_NAME#v}"
+            if [ "${TAG_VERSION}" != "${PKG_VERSION}" ]; then
+              echo "Error: Git tag ${TAG_NAME} does not match package.json/Cargo.toml version ${PKG_VERSION}" >&2
+              exit 1
+            fi
+          else
+            TAG_NAME="${INPUT_TAG:-v${PKG_VERSION}}"
+            if [[ "${TAG_NAME}" == v* ]]; then
+              TAG_VERSION="${TAG_NAME#v}"
+              if [ "${TAG_VERSION}" != "${PKG_VERSION}" ]; then
+                echo "Error: Input tag ${TAG_NAME} does not match package.json/Cargo.toml version ${PKG_VERSION}" >&2
+                exit 1
+              fi
+            fi
+          fi
+
+          echo "tag_name=${TAG_NAME}" >> "${GITHUB_OUTPUT}"
+          echo "version=${PKG_VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Run Rust tests
+        run: cargo test
+
+      - name: Check Electron JavaScript syntax
+        run: |
+          for file in electron/*.js; do
+            echo "Checking $file"
+            node --check "$file"
+          done
+
+      - name: Build Rust release binary
+        run: cargo build --release
+
+      - name: Package macOS arm64 app (.dmg and .zip)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npx electron-builder --mac --arm64 --publish never
+
+      - name: Verify bundled backend binary
+        run: |
+          set -euo pipefail
+          APP_PATH=$(find dist/mac-arm64 -maxdepth 1 -name "*.app" -print -quit)
+          if [ -z "${APP_PATH}" ]; then
+            echo "Error: .app bundle not found in dist/mac-arm64" >&2
+            exit 1
+          fi
+          BIN_PATH="${APP_PATH}/Contents/Resources/bin/mflux-studio"
+          if [ ! -f "${BIN_PATH}" ]; then
+            echo "Error: Bundled backend binary missing at ${BIN_PATH}" >&2
+            exit 1
+          fi
+          if [ ! -x "${BIN_PATH}" ]; then
+            echo "Error: Bundled backend binary is not executable at ${BIN_PATH}" >&2
+            exit 1
+          fi
+          ls -la "${BIN_PATH}"
+          "${BIN_PATH}" --help
+
+      - name: Generate SHA-256 checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          shasum -a 256 mflux-studio-*-arm64.dmg mflux-studio-*-arm64.zip > checksums-sha256.txt
+          cat checksums-sha256.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: mflux studio ${{ steps.version.outputs.tag_name }}
+          generate_release_notes: true
+          body: |
+            ## macOS (Apple Silicon / arm64) Installation
+
+            1. Download `mflux-studio-${{ steps.version.outputs.version }}-arm64.dmg` (or the `.zip` archive).
+            2. Open the disk image and drag **mflux studio.app** into your **Applications** folder.
+            3. Because this release is not signed with an Apple Developer ID certificate, clear the macOS Gatekeeper quarantine flag before opening:
+
+            ```bash
+            xattr -cr "/Applications/mflux studio.app"
+            ```
+
+            4. Launch **mflux studio** from Applications.
+
+            ### Verify Download Integrity
+
+            ```bash
+            shasum -a 256 -c checksums-sha256.txt
+            ```
+          files: |
+            dist/mflux-studio-*-arm64.dmg
+            dist/mflux-studio-*-arm64.zip
+            dist/checksums-sha256.txt

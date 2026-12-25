@@ -14,7 +14,10 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::config::AppConfig;
-use crate::gallery::{GalleryItem, GalleryStore};
+use crate::gallery::{
+    image_url_for, normalize_project_id, thumb_url_for, GalleryItem, GalleryStore,
+    DEFAULT_PROJECT_ID,
+};
 use crate::mflux::{
     self, build_cli_args, build_native_command, format_shell_command, CapabilitiesPayload,
     GenerateRequest,
@@ -37,6 +40,7 @@ pub enum JobStatus {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobRecord {
     pub id: String,
+    pub project_id: String,
     pub status: JobStatus,
     pub request: GenerateRequest,
     pub cli_command: String,
@@ -86,6 +90,7 @@ struct ExpectedOutput {
 
 struct QueuedTask {
     job_id: String,
+    project_id: String,
     command_bin: PathBuf,
     args: Vec<String>,
     expected_outputs: Vec<ExpectedOutput>,
@@ -212,11 +217,15 @@ impl JobManager {
             }
         }
 
+        let project_id =
+            normalize_project_id(req.project_id.as_deref().unwrap_or(DEFAULT_PROJECT_ID))?;
+        req.project_id = Some(project_id.clone());
+        let output_dir = self.gallery.project_dir(&project_id).await?;
+
         let id = Uuid::new_v4().to_string();
         let short_id = &id[..8];
         let now = Utc::now();
         let ts = now.format("%Y%m%d_%H%M%S");
-        let output_dir = self.gallery.output_dir();
 
         let (output_template, expected_outputs) = if count > 1 && seeds.len() > 1 {
             let tpl = output_dir
@@ -256,6 +265,7 @@ impl JobManager {
 
         let record = JobRecord {
             id: id.clone(),
+            project_id: project_id.clone(),
             status: JobStatus::Queued,
             request: req,
             cli_command,
@@ -300,6 +310,7 @@ impl JobManager {
         self.queue_tx
             .send(QueuedTask {
                 job_id: id,
+                project_id,
                 command_bin,
                 args,
                 expected_outputs,
@@ -519,9 +530,10 @@ impl JobManager {
 
                         let candidate = GalleryItem {
                             id: item_id,
+                            project_id: task.project_id.clone(),
                             filename: out.filename.clone(),
-                            image_url: format!("/api/images/{}", out.filename),
-                            thumb_url: format!("/api/thumbs/{}", out.filename),
+                            image_url: image_url_for(&task.project_id, &out.filename),
+                            thumb_url: thumb_url_for(&task.project_id, &out.filename),
                             created_at: finished_at,
                             duration_secs: Some(per_image_duration),
                             command: req.command.clone(),
@@ -538,7 +550,7 @@ impl JobManager {
                             request: Some(item_req),
                         };
 
-                        match self.gallery.insert(candidate).await {
+                        match self.gallery.insert(&task.project_id, candidate).await {
                             Ok(saved) => saved_items.push(saved),
                             Err(err) => {
                                 error!(job_id = %job_id, error = %err, "failed to save gallery item");

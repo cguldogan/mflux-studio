@@ -23,6 +23,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -69,14 +73,10 @@ body.is-electron-mac .topbar select {
 .brand-mark {
   width: 34px;
   height: 34px;
-  border-radius: 10px;
-  background: linear-gradient(135deg, #7c6cff, #38bdf8);
-  color: #0b0d12;
-  font-weight: 800;
-  font-size: 18px;
-  display: grid;
-  place-items: center;
-  letter-spacing: -0.04em;
+  border-radius: 8px;
+  display: block;
+  object-fit: contain;
+  flex-shrink: 0;
 }
 
 .brand-title {
@@ -88,6 +88,94 @@ body.is-electron-mac .topbar select {
 .brand-sub {
   font-size: 12px;
   color: var(--text-muted);
+}
+
+.project-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 12px;
+  padding-left: 14px;
+  border-left: 1px solid var(--border);
+}
+
+.project-select {
+  width: auto;
+  min-width: 150px;
+  max-width: 220px;
+  padding: 5px 9px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: var(--bg-panel);
+  border-color: var(--border-strong);
+}
+
+.gallery-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.modal-move-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 4px;
+}
+
+.modal-move-row select {
+  flex: 1;
+}
+
+.projects-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.project-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.project-row.active {
+  border-color: var(--accent);
+  background: rgba(124, 108, 255, 0.08);
+}
+
+.project-row-info {
+  min-width: 0;
+  cursor: pointer;
+  flex: 1;
+}
+
+.project-row-name {
+  font-weight: 600;
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.project-row-meta {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.project-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .topbar-actions {

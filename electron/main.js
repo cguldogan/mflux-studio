@@ -11,6 +11,7 @@ let backend = null;
 let settings = null;
 let isQuitting = false;
 let loadedStudioUrl = null;
+const APP_ICON_PATH = path.join(__dirname, "icon.png");
 
 // Ensure single instance so clicking the app focuses the existing window
 const gotLock = app.requestSingleInstanceLock();
@@ -62,6 +63,7 @@ function createMainWindow() {
     minHeight: 640,
     backgroundColor: "#0b0d12",
     title: "mflux studio",
+    icon: APP_ICON_PATH,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     trafficLightPosition: { x: 14, y: 18 },
     show: false,
@@ -139,9 +141,18 @@ function registerIpc() {
     return res.filePaths[0];
   });
 
-  ipcMain.handle("shell:openOutputs", async () => {
-    fs.mkdirSync(settings.outputDir, { recursive: true });
-    await shell.openPath(settings.outputDir);
+  ipcMain.handle("shell:openOutputs", async (_event, targetDir) => {
+    const rootDir = path.resolve(settings.outputDir);
+    let dir = rootDir;
+    if (targetDir && typeof targetDir === "string") {
+      const candidate = path.resolve(targetDir);
+      const rel = path.relative(rootDir, candidate);
+      if (rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))) {
+        dir = candidate;
+      }
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    await shell.openPath(dir);
     return true;
   });
 
@@ -180,6 +191,9 @@ app.on("before-quit", async (event) => {
 });
 
 app.whenReady().then(async () => {
+  if (process.platform === "darwin" && app.dock && fs.existsSync(APP_ICON_PATH)) {
+    app.dock.setIcon(APP_ICON_PATH);
+  }
   settings = loadSettings();
   applyLoginItemSetting(settings.openAtLogin);
 

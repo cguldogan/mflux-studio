@@ -3,6 +3,8 @@
     capabilities: null,
     commands: [],
     selectedCommand: null,
+    projects: [],
+    activeProjectId: "default",
     jobs: new Map(),
     activeJobId: null,
     gallery: [],
@@ -16,6 +18,14 @@
 
   // Elements
   const elMfluxMeta = $("mflux-meta");
+  const elProjectSelect = $("project-select");
+  const elNewProjectBtn = $("new-project-btn");
+  const elManageProjectsBtn = $("manage-projects-btn");
+  const elProjectsModal = $("projects-modal");
+  const elProjectsCloseBtn = $("projects-close-btn");
+  const elCreateProjectForm = $("create-project-form");
+  const elNewProjectName = $("new-project-name");
+  const elProjectsList = $("projects-list");
   const elSseStatus = $("sse-status");
   const elSseStatusText = $("sse-status-text");
   const elQueuePill = $("queue-pill");
@@ -85,8 +95,10 @@
   const elLogsCount = $("logs-count");
   const elLogsOutput = $("logs-output");
 
+  const elGalleryHeading = $("gallery-heading");
   const elGalleryCount = $("gallery-count");
   const elGallerySearch = $("gallery-search");
+  const elClearProjectBtn = $("clear-project-btn");
   const elGalleryGrid = $("gallery-grid");
   const elEmptyGallery = $("empty-gallery");
 
@@ -98,6 +110,9 @@
   const elModalNegPrompt = $("modal-neg-prompt");
   const elModalMetaGrid = $("modal-meta-grid");
   const elModalCli = $("modal-cli");
+  const elModalMoveRow = $("modal-move-row");
+  const elModalMoveSelect = $("modal-move-select");
+  const elModalMoveBtn = $("modal-move-btn");
   const elModalRemixBtn = $("modal-remix-btn");
   const elModalCopyCliBtn = $("modal-copy-cli-btn");
   const elModalDownloadBtn = $("modal-download-btn");
@@ -197,6 +212,213 @@
   }
 
   const STORAGE_KEY = "mflux-studio:composer:v1";
+  const PROJECT_STORAGE_KEY = "mflux-studio:active-project";
+
+  function getActiveProject() {
+    return state.projects.find((p) => p.id === state.activeProjectId) || state.projects[0] || null;
+  }
+
+  function renderProjectSelector() {
+    elProjectSelect.innerHTML = "";
+    for (const p of state.projects) {
+      const opt = document.createElement("option");
+      opt.value = p.id;
+      opt.textContent = `${p.name} (${p.image_count})`;
+      elProjectSelect.appendChild(opt);
+    }
+    if (state.projects.some((p) => p.id === state.activeProjectId)) {
+      elProjectSelect.value = state.activeProjectId;
+    }
+    const active = getActiveProject();
+    elGalleryHeading.textContent = active ? `${active.name} Gallery` : "History Gallery";
+    elClearProjectBtn.hidden = state.gallery.length === 0;
+  }
+
+  function renderProjectsModalList() {
+    elProjectsList.innerHTML = "";
+    for (const p of state.projects) {
+      const row = document.createElement("div");
+      row.className = "project-row" + (p.id === state.activeProjectId ? " active" : "");
+
+      const info = document.createElement("div");
+      info.className = "project-row-info";
+      info.innerHTML = `
+        <div class="project-row-name">${escapeHtml(p.name)}${p.is_default ? ' <span class="muted">(default)</span>' : ""}</div>
+        <div class="project-row-meta">${p.image_count} image${p.image_count === 1 ? "" : "s"} · ${escapeHtml(p.id)}</div>
+      `;
+      info.addEventListener("click", async () => {
+        await switchProject(p.id);
+        elProjectsModal.hidden = true;
+      });
+
+      const actions = document.createElement("div");
+      actions.className = "project-row-actions";
+
+      if (p.id !== state.activeProjectId) {
+        const openBtn = document.createElement("button");
+        openBtn.type = "button";
+        openBtn.className = "btn btn-ghost btn-xs";
+        openBtn.textContent = "Open";
+        openBtn.addEventListener("click", async () => {
+          await switchProject(p.id);
+          elProjectsModal.hidden = true;
+        });
+        actions.appendChild(openBtn);
+      }
+
+      if (!p.is_default) {
+        const renameBtn = document.createElement("button");
+        renameBtn.type = "button";
+        renameBtn.className = "btn btn-ghost btn-xs";
+        renameBtn.textContent = "Rename";
+        renameBtn.addEventListener("click", async () => {
+          const nextName = window.prompt("Rename project:", p.name);
+          if (!nextName || !nextName.trim() || nextName.trim() === p.name) return;
+          const res = await fetch(`/api/projects/${encodeURIComponent(p.id)}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name: nextName.trim() }),
+          });
+          if (res.ok) {
+            await refreshProjects();
+            renderProjectsModalList();
+            showToast("Project renamed");
+          } else {
+            const err = await res.json().catch(() => ({}));
+            showToast(err.error || "Rename failed");
+          }
+        });
+        actions.appendChild(renameBtn);
+      }
+
+      if (p.image_count > 0) {
+        const clearBtn = document.createElement("button");
+        clearBtn.type = "button";
+        clearBtn.className = "btn btn-ghost btn-xs";
+        clearBtn.textContent = "Clear";
+        clearBtn.addEventListener("click", () => handleClearProject(p.id, p.name));
+        actions.appendChild(clearBtn);
+      }
+
+      if (!p.is_default) {
+        const delBtn = document.createElement("button");
+        delBtn.type = "button";
+        delBtn.className = "btn btn-danger btn-xs";
+        delBtn.textContent = "Delete";
+        delBtn.addEventListener("click", async () => {
+          if (!window.confirm(`Delete project "${p.name}" and all ${p.image_count} image(s) inside it?`)) {
+            return;
+          }
+          const res = await fetch(`/api/projects/${encodeURIComponent(p.id)}`, { method: "DELETE" });
+          if (res.ok) {
+            if (state.activeProjectId === p.id) {
+              state.activeProjectId = "default";
+            }
+            await refreshProjects();
+            await loadProjectGallery(state.activeProjectId);
+            renderProjectsModalList();
+            showToast(`Deleted "${p.name}"`);
+          } else {
+            const err = await res.json().catch(() => ({}));
+            showToast(err.error || "Delete failed");
+          }
+        });
+        actions.appendChild(delBtn);
+      }
+
+      row.appendChild(info);
+      row.appendChild(actions);
+      elProjectsList.appendChild(row);
+    }
+  }
+
+  async function refreshProjects() {
+    const res = await fetch("/api/projects");
+    if (!res.ok) return;
+    state.projects = await res.json();
+    if (!state.projects.some((p) => p.id === state.activeProjectId)) {
+      state.activeProjectId = "default";
+    }
+    renderProjectSelector();
+  }
+
+  function resetStageToEmpty() {
+    state.currentStageItem = null;
+    elStageImage.hidden = true;
+    elStageImage.removeAttribute("src");
+    elEmptyStage.hidden = false;
+    elStageFooter.hidden = true;
+    elStageBadge.className = "badge";
+    elStageBadge.textContent = "Ready";
+    const active = getActiveProject();
+    elStageSubtitle.textContent = active
+      ? `Workspace "${active.name}" is empty — pick a model and prompt to generate`
+      : "Pick a model and prompt to start generating";
+    elStageTimer.hidden = true;
+    elCancelJobBtn.hidden = true;
+    elProgressWrap.hidden = true;
+  }
+
+  async function loadProjectGallery(projectId) {
+    const res = await fetch(`/api/gallery?project=${encodeURIComponent(projectId)}`);
+    if (!res.ok) return;
+    state.gallery = await res.json();
+    renderGallery();
+    renderProjectSelector();
+
+    // Show active running job if it belongs to this project; otherwise latest image or empty canvas
+    const runningInProject = [...state.jobs.values()].find(
+      (j) =>
+        (j.status === "running" || j.status === "queued") &&
+        (j.project_id || "default") === projectId
+    );
+    if (runningInProject) {
+      renderActiveJob(runningInProject);
+    } else if (state.gallery.length > 0) {
+      elProgressWrap.hidden = true;
+      elCancelJobBtn.hidden = true;
+      stopTimer(state.gallery[0].duration_secs);
+      showStageImage(state.gallery[0]);
+      elStageBadge.className = "badge";
+      elStageBadge.textContent = "Latest";
+      elStageSubtitle.textContent = `${state.gallery[0].model || state.gallery[0].command} — ${state.gallery[0].prompt}`;
+    } else {
+      resetStageToEmpty();
+    }
+  }
+
+  async function switchProject(projectId) {
+    state.activeProjectId = projectId;
+    try {
+      localStorage.setItem(PROJECT_STORAGE_KEY, projectId);
+    } catch {
+      // ignore
+    }
+    renderProjectSelector();
+    await loadProjectGallery(projectId);
+  }
+
+  async function handleClearProject(projectId, projectName) {
+    if (!window.confirm(`Delete ALL images in "${projectName}"? This cannot be undone.`)) {
+      return;
+    }
+    const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/images`, {
+      method: "DELETE",
+    });
+    if (res.ok) {
+      const data = await res.json();
+      await refreshProjects();
+      if (state.activeProjectId === projectId) {
+        await loadProjectGallery(projectId);
+      }
+      if (!elProjectsModal.hidden) {
+        renderProjectsModalList();
+      }
+      showToast(`Cleared ${data.cleared} image(s) from "${projectName}"`);
+    } else {
+      showToast("Failed to clear project");
+    }
+  }
 
   function saveComposerPrefs() {
     try {
@@ -376,6 +598,7 @@
     return {
       command: cmd ? cmd.command : elCmdSelect.value,
       prompt: elPromptInput.value.trim(),
+      project_id: state.activeProjectId || "default",
       negative_prompt: !elNegPromptField.hidden ? elNegPromptInput.value.trim() || null : null,
       model,
       base_model: elBaseModelInput.value.trim() || null,
@@ -633,12 +856,19 @@
     });
 
     elGalleryCount.textContent = String(state.gallery.length);
+    elClearProjectBtn.hidden = state.gallery.length === 0;
     const frag = document.createDocumentFragment();
     for (const item of filtered) {
       frag.appendChild(createGalleryCard(item));
     }
     elGalleryGrid.replaceChildren(frag);
     elEmptyGallery.hidden = filtered.length > 0;
+    const active = getActiveProject();
+    if (!filtered.length) {
+      elEmptyGallery.textContent = query
+        ? "No images match your filter in this project."
+        : `No images in "${active ? active.name : "this project"}" yet. Generate one above!`;
+    }
   }
 
   function openModal(item) {
@@ -671,6 +901,24 @@
     elModalCli.textContent = item.cli_command || "—";
     elModalDownloadBtn.href = item.image_url;
     elModalDownloadBtn.download = item.filename || "mflux-image.png";
+
+    // Populate "Move to project" selector if there are multiple projects
+    const otherProjects = state.projects.filter(
+      (p) => p.id !== (item.project_id || state.activeProjectId)
+    );
+    if (otherProjects.length > 0) {
+      elModalMoveSelect.innerHTML = "";
+      for (const p of otherProjects) {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = `Move to: ${p.name}`;
+        elModalMoveSelect.appendChild(opt);
+      }
+      elModalMoveRow.hidden = false;
+    } else {
+      elModalMoveRow.hidden = true;
+    }
+
     elModal.hidden = false;
   }
 
@@ -730,21 +978,34 @@
 
   // API & SSE
   async function loadInitialData() {
-    const [healthRes, capsRes, jobsRes, galleryRes] = await Promise.all([
+    const [healthRes, capsRes, projectsRes, jobsRes] = await Promise.all([
       fetch("/api/health"),
       fetch("/api/capabilities"),
+      fetch("/api/projects"),
       fetch("/api/jobs"),
-      fetch("/api/gallery"),
     ]);
 
     const health = await healthRes.json();
     const caps = await capsRes.json();
+    const projects = await projectsRes.json();
     const jobs = await jobsRes.json();
-    const gallery = await galleryRes.json();
 
     state.capabilities = caps;
     state.commands = caps.commands || [];
+    state.projects = projects || [];
     elMfluxMeta.textContent = `mflux v${caps.mflux_version} · ${health.text_to_image_commands} text-to-image models`;
+
+    try {
+      const savedProj = localStorage.getItem(PROJECT_STORAGE_KEY);
+      if (savedProj && state.projects.some((p) => p.id === savedProj)) {
+        state.activeProjectId = savedProj;
+      } else {
+        state.activeProjectId = state.projects[0]?.id || "default";
+      }
+    } catch {
+      state.activeProjectId = "default";
+    }
+    renderProjectSelector();
 
     populateCommands();
 
@@ -773,18 +1034,7 @@
     for (const j of jobs) state.jobs.set(j.id, j);
     updateQueuePill();
 
-    const runningOrQueued = jobs.find((j) => j.status === "running" || j.status === "queued");
-    if (runningOrQueued) {
-      renderActiveJob(runningOrQueued);
-    }
-
-    state.gallery = gallery;
-    renderGallery();
-    if (!runningOrQueued && gallery.length > 0) {
-      showStageImage(gallery[0]);
-      elStageBadge.textContent = "Latest";
-      elStageSubtitle.textContent = `${gallery[0].model || gallery[0].command} — ${gallery[0].prompt}`;
-    }
+    await loadProjectGallery(state.activeProjectId);
   }
 
   function connectSSE() {
@@ -853,16 +1103,25 @@
         }
       } else if (msg.type === "gallery_updated") {
         const item = msg.item;
-        state.gallery = [item, ...state.gallery.filter((g) => g.id !== item.id)];
-        const query = elGallerySearch.value.trim();
-        if (!query) {
-          const existing = elGalleryGrid.querySelector(`[data-id="${CSS.escape(item.id)}"]`);
-          if (existing) existing.remove();
-          elGalleryGrid.prepend(createGalleryCard(item));
-          elGalleryCount.textContent = String(state.gallery.length);
-          elEmptyGallery.hidden = true;
-        } else {
-          renderGallery();
+        const itemProject = item.project_id || "default";
+        const proj = state.projects.find((p) => p.id === itemProject);
+        if (proj) {
+          proj.image_count = (proj.image_count || 0) + 1;
+          renderProjectSelector();
+        }
+        if (itemProject === state.activeProjectId) {
+          state.gallery = [item, ...state.gallery.filter((g) => g.id !== item.id)];
+          const query = elGallerySearch.value.trim();
+          if (!query) {
+            const existing = elGalleryGrid.querySelector(`[data-id="${CSS.escape(item.id)}"]`);
+            if (existing) existing.remove();
+            elGalleryGrid.prepend(createGalleryCard(item));
+            elGalleryCount.textContent = String(state.gallery.length);
+            elClearProjectBtn.hidden = false;
+            elEmptyGallery.hidden = true;
+          } else {
+            renderGallery();
+          }
         }
       }
     };
@@ -986,6 +1245,54 @@
     }
   });
 
+  elProjectSelect.addEventListener("change", () => {
+    switchProject(elProjectSelect.value);
+  });
+
+  function openProjectsModal(focusInput = false) {
+    renderProjectsModalList();
+    elProjectsModal.hidden = false;
+    if (focusInput) {
+      elNewProjectName.value = "";
+      elNewProjectName.focus();
+    }
+  }
+
+  elNewProjectBtn.addEventListener("click", () => openProjectsModal(true));
+  elManageProjectsBtn.addEventListener("click", () => openProjectsModal(false));
+  elProjectsCloseBtn.addEventListener("click", () => {
+    elProjectsModal.hidden = true;
+  });
+  elProjectsModal.addEventListener("click", (e) => {
+    if (e.target === elProjectsModal) elProjectsModal.hidden = true;
+  });
+
+  elCreateProjectForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = elNewProjectName.value.trim();
+    if (!name) return;
+    const res = await fetch("/api/projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.error || "Failed to create project");
+      return;
+    }
+    elNewProjectName.value = "";
+    await refreshProjects();
+    await switchProject(data.id);
+    elProjectsModal.hidden = true;
+    showToast(`Switched to new project "${data.name}"`);
+  });
+
+  elClearProjectBtn.addEventListener("click", () => {
+    const active = getActiveProject();
+    if (active) handleClearProject(active.id, active.name);
+  });
+
   let searchDebounce = null;
   elGallerySearch.addEventListener("input", () => {
     clearTimeout(searchDebounce);
@@ -997,7 +1304,40 @@
     if (e.target === elModal) closeModal();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !elModal.hidden) closeModal();
+    if (e.key === "Escape") {
+      if (!elModal.hidden) closeModal();
+      if (!elProjectsModal.hidden) elProjectsModal.hidden = true;
+    }
+  });
+
+  elModalMoveBtn.addEventListener("click", async () => {
+    if (!state.modalItem) return;
+    const targetProject = elModalMoveSelect.value;
+    if (!targetProject) return;
+    const id = state.modalItem.id;
+    const res = await fetch(`/api/gallery/${encodeURIComponent(id)}/move`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        from_project: state.modalItem.project_id || state.activeProjectId,
+        target_project: targetProject,
+      }),
+    });
+    if (res.ok) {
+      state.gallery = state.gallery.filter((g) => g.id !== id);
+      renderGallery();
+      await refreshProjects();
+      if (state.currentStageItem?.id === id) {
+        if (state.gallery.length > 0) showStageImage(state.gallery[0]);
+        else resetStageToEmpty();
+      }
+      closeModal();
+      const targetName = state.projects.find((p) => p.id === targetProject)?.name || targetProject;
+      showToast(`Moved image to "${targetName}"`);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      showToast(err.error || "Move failed");
+    }
   });
 
   elModalRemixBtn.addEventListener("click", () => applyRemix(state.modalItem));
@@ -1009,10 +1349,19 @@
   elModalDeleteBtn.addEventListener("click", async () => {
     if (!state.modalItem) return;
     const id = state.modalItem.id;
-    const res = await fetch(`/api/gallery/${encodeURIComponent(id)}`, { method: "DELETE" });
+    const projId = state.modalItem.project_id || state.activeProjectId;
+    const res = await fetch(
+      `/api/gallery/${encodeURIComponent(id)}?project=${encodeURIComponent(projId)}`,
+      { method: "DELETE" }
+    );
     if (res.ok) {
       state.gallery = state.gallery.filter((g) => g.id !== id);
       renderGallery();
+      await refreshProjects();
+      if (state.currentStageItem?.id === id) {
+        if (state.gallery.length > 0) showStageImage(state.gallery[0]);
+        else resetStageToEmpty();
+      }
       closeModal();
       showToast("Image deleted");
     } else {
@@ -1067,7 +1416,10 @@
       };
     }
 
-    btnOutputs.addEventListener("click", () => desktop.openOutputsFolder());
+    btnOutputs.addEventListener("click", () => {
+      const active = getActiveProject();
+      desktop.openOutputsFolder(active?.path || null);
+    });
     btnSettings.addEventListener("click", openSettingsModal);
     btnClose.addEventListener("click", () => {
       modal.hidden = true;
