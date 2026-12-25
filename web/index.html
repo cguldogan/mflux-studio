@@ -231,9 +231,9 @@
             <span>Generate Image</span>
             <kbd>⌘↵</kbd>
           </button>
-          <button type="button" class="btn btn-secondary btn-run-all" id="run-all-cached-btn" hidden title="Run this prompt sequentially across all locally cached models">
-            <span>⚡ Run All Cached</span>
-            <span class="badge badge-muted" id="run-all-cached-count">0</span>
+          <button type="button" class="btn btn-secondary btn-run-all" id="run-all-cached-btn" hidden title="Pick which downloaded models to run this prompt against">
+            <span class="run-all-label" id="run-all-cached-label">Compare Across Models…</span>
+            <span class="run-all-pill" id="run-all-cached-count">0 downloaded</span>
           </button>
         </div>
       </form>
@@ -369,18 +369,23 @@
     </div>
   </div>
 
-  <!-- Run Across All Cached Models Modal -->
+  <!-- Compare Across Downloaded Models Modal -->
   <div class="modal-backdrop" id="compare-modal" hidden>
     <div class="modal-dialog modal-dialog-sm">
       <button type="button" class="modal-close" id="compare-close-btn" aria-label="Close">×</button>
       <div class="settings-modal-body">
-        <h2>Run Across Cached Models</h2>
-        <p class="hint">Queue your current prompt across locally downloaded models (runs sequentially in a single-flight queue).</p>
+        <h2>Compare Across Downloaded Models</h2>
+        <p class="hint">Pick which locally downloaded models to run sequentially on this prompt — no extra downloads.</p>
 
         <div class="compare-prompt-preview" id="compare-prompt-preview"></div>
 
+        <div class="compare-skip-banner" id="compare-skip-banner" hidden>
+          <span id="compare-skip-text"></span>
+        </div>
+
         <div class="compare-toolbar">
           <div class="compare-quick-btns">
+            <button type="button" class="btn btn-ghost btn-xs" id="compare-select-remaining" hidden>Remaining</button>
             <button type="button" class="btn btn-ghost btn-xs" id="compare-select-all">All</button>
             <button type="button" class="btn btn-ghost btn-xs" id="compare-select-fast">Fast / Turbo</button>
             <button type="button" class="btn btn-ghost btn-xs" id="compare-select-none">None</button>

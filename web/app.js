@@ -78,12 +78,16 @@
   const elCopyCliPreviewBtn = $("copy-cli-preview-btn");
   const elGenerateBtn = $("generate-btn");
   const elRunAllCachedBtn = $("run-all-cached-btn");
+  const elRunAllCachedLabel = $("run-all-cached-label");
   const elRunAllCachedCount = $("run-all-cached-count");
 
   const elCompareModal = $("compare-modal");
   const elCompareCloseBtn = $("compare-close-btn");
   const elCompareCancelBtn = $("compare-cancel-btn");
   const elComparePromptPreview = $("compare-prompt-preview");
+  const elCompareSkipBanner = $("compare-skip-banner");
+  const elCompareSkipText = $("compare-skip-text");
+  const elCompareSelectRemaining = $("compare-select-remaining");
   const elCompareModelList = $("compare-model-list");
   const elCompareSelectedCount = $("compare-selected-count");
   const elCompareSharedSeed = $("compare-shared-seed");
@@ -298,10 +302,71 @@
     return [...byVariant.values()];
   }
 
+  function normalizePromptForMatch(text) {
+    return String(text || "")
+      .trim()
+      .replace(/\s+/g, " ")
+      .toLowerCase();
+  }
+
+  /**
+   * Maps model variant name -> matching GalleryItem (or active queued/running job)
+   * that already ran the same prompt in the active project.
+   */
+  function getAlreadyRunModelsForPrompt(promptText) {
+    const norm = normalizePromptForMatch(promptText);
+    const map = new Map();
+    if (!norm) return map;
+
+    for (const item of state.gallery) {
+      if (normalizePromptForMatch(item.prompt) !== norm) continue;
+      const key = item.model || item.command;
+      if (key && !map.has(key)) {
+        map.set(key, {
+          kind: "done",
+          duration_secs: item.duration_secs,
+        });
+      }
+    }
+
+    for (const job of state.jobs.values()) {
+      if ((job.project_id || "default") !== state.activeProjectId) continue;
+      if (job.status !== "running" && job.status !== "queued") continue;
+      if (normalizePromptForMatch(job.request?.prompt) !== norm) continue;
+      const key = job.request?.model || job.request?.command;
+      if (key && !map.has(key)) {
+        map.set(key, {
+          kind: job.status,
+          duration_secs: null,
+        });
+      }
+    }
+    return map;
+  }
+
   function updateRunAllCachedButton() {
     const targets = getCachedModelTargets();
     elRunAllCachedBtn.hidden = targets.length < 2;
-    elRunAllCachedCount.textContent = String(targets.length);
+    if (targets.length < 2) return;
+
+    const prompt = elPromptInput.value.trim();
+    const alreadyRun = getAlreadyRunModelsForPrompt(prompt);
+    const doneCount = targets.filter((t) => alreadyRun.has(t.model)).length;
+    const remaining = targets.length - doneCount;
+
+    elRunAllCachedCount.className = "run-all-pill";
+    if (doneCount === 0) {
+      elRunAllCachedLabel.textContent = "Compare Across Models…";
+      elRunAllCachedCount.textContent = `${targets.length} downloaded`;
+    } else if (remaining > 0) {
+      elRunAllCachedLabel.textContent = "Compare Remaining Models…";
+      elRunAllCachedCount.textContent = `${remaining} left · ${doneCount} done`;
+      elRunAllCachedCount.classList.add("has-remaining");
+    } else {
+      elRunAllCachedLabel.textContent = "Compare Across Models…";
+      elRunAllCachedCount.textContent = `${doneCount}/${targets.length} done`;
+      elRunAllCachedCount.classList.add("all-done");
+    }
   }
 
   const STORAGE_KEY = "mflux-studio:composer:v1";
@@ -1128,6 +1193,7 @@
 
     elGalleryCount.textContent = String(state.gallery.length);
     elClearProjectBtn.hidden = state.gallery.length === 0;
+    updateRunAllCachedButton();
     const frag = document.createDocumentFragment();
     for (const item of filtered) {
       frag.appendChild(createGalleryCard(item));
@@ -1271,6 +1337,7 @@
 
     syncPresetChipHighlight();
     updateCliPreview();
+    updateRunAllCachedButton();
     closeModal();
     showToast("Loaded settings into composer");
   }
@@ -1420,6 +1487,7 @@
         const { job, changed } = mergeJobRecord(msg.job);
         if (!changed) return;
         updateQueuePill();
+        updateRunAllCachedButton();
         if (
           (job.project_id || "default") === state.activeProjectId &&
           (!state.activeJobId || state.activeJobId === job.id || job.status === "running")
@@ -1497,6 +1565,7 @@
             elGalleryCount.textContent = String(state.gallery.length);
             elClearProjectBtn.hidden = false;
             elEmptyGallery.hidden = true;
+            updateRunAllCachedButton();
           } else {
             renderGallery();
           }
@@ -1521,6 +1590,7 @@
   elForm.addEventListener("input", () => {
     syncPresetChipHighlight();
     updateCliPreview();
+    updateRunAllCachedButton();
   });
   elForm.addEventListener("change", () => {
     updateCliPreview();
@@ -1789,7 +1859,7 @@
     }
   });
 
-  // Run Across All Cached Models modal & batch submission
+  // Compare Across Downloaded Models modal & batch submission
   let compareTargets = [];
 
   function syncCompareSelectionUI() {
@@ -1801,6 +1871,65 @@
       checked === 1 ? "Run on 1 Model" : `Run on ${checked} Models`;
   }
 
+  function renderCompareModelRows() {
+    const useNewProject = elCompareNewProject.checked;
+    const doneCount = compareTargets.filter((t) => Boolean(t.alreadyRun)).length;
+    const remainingCount = compareTargets.length - doneCount;
+    const activeProjName = getActiveProject()?.name || "Default";
+
+    if (!useNewProject && doneCount > 0) {
+      elCompareSkipBanner.hidden = false;
+      elCompareSkipText.textContent =
+        remainingCount > 0
+          ? `✓ ${doneCount} of ${compareTargets.length} models already ran this prompt in "${activeProjName}" — auto-skipped below (check any to re-run).`
+          : `✓ All ${compareTargets.length} downloaded models already ran this prompt in "${activeProjName}". Check any to re-run, or create a new project below.`;
+      elCompareSelectRemaining.hidden = remainingCount === 0;
+      elCompareSelectRemaining.textContent = `Remaining (${remainingCount})`;
+    } else {
+      elCompareSkipBanner.hidden = true;
+      elCompareSelectRemaining.hidden = true;
+    }
+
+    const frag = document.createDocumentFragment();
+    compareTargets.forEach((t, idx) => {
+      const isSkipped = !useNewProject && Boolean(t.alreadyRun);
+      const checkedByDefault = useNewProject || !t.alreadyRun;
+      const row = document.createElement("label");
+      row.className = "compare-model-row" + (isSkipped ? " is-done" : "");
+
+      let doneBadge = "";
+      if (isSkipped) {
+        if (t.alreadyRun.kind === "done") {
+          const dur =
+            t.alreadyRun.duration_secs != null
+              ? ` · ${t.alreadyRun.duration_secs.toFixed(0)}s`
+              : "";
+          doneBadge = `<span class="compare-done-pill">✓ Done${dur}</span>`;
+        } else {
+          doneBadge = `<span class="compare-done-pill">⏳ ${escapeHtml(t.alreadyRun.kind)}</span>`;
+        }
+      }
+
+      row.innerHTML = `
+        <span class="compare-model-left">
+          <input type="checkbox" data-idx="${idx}" ${checkedByDefault ? "checked" : ""} />
+          <span>
+            <div class="compare-model-name">${escapeHtml(t.model)}</div>
+            <div class="compare-model-cmd">${escapeHtml(t.command)}</div>
+          </span>
+        </span>
+        <span class="compare-badges">
+          ${doneBadge}
+          <span class="compare-quant-pill">● ${escapeHtml(t.quantize)}</span>
+        </span>
+      `;
+      row.querySelector("input").addEventListener("change", syncCompareSelectionUI);
+      frag.appendChild(row);
+    });
+    elCompareModelList.replaceChildren(frag);
+    syncCompareSelectionUI();
+  }
+
   function openCompareModal() {
     const prompt = elPromptInput.value.trim();
     if (!prompt) {
@@ -1809,34 +1938,24 @@
       return;
     }
 
-    compareTargets = getCachedModelTargets();
-    if (!compareTargets.length) {
-      showToast("No locally cached models detected");
+    const rawTargets = getCachedModelTargets();
+    if (!rawTargets.length) {
+      showToast("No locally downloaded models detected");
       return;
     }
+
+    const alreadyRunMap = getAlreadyRunModelsForPrompt(prompt);
+    compareTargets = rawTargets
+      .map((t) => ({
+        ...t,
+        alreadyRun: alreadyRunMap.get(t.model) || null,
+      }))
+      // Sort unrun models to the top so remaining models are immediately visible
+      .sort((a, b) => Number(Boolean(a.alreadyRun)) - Number(Boolean(b.alreadyRun)));
 
     const w = elWidthInput.value || "auto";
     const h = elHeightInput.value || "auto";
     elComparePromptPreview.textContent = `${prompt}\n\n(${w}×${h}${elCountInput.value > 1 ? ` · ×${elCountInput.value} seeds each` : ""})`;
-
-    const frag = document.createDocumentFragment();
-    compareTargets.forEach((t, idx) => {
-      const row = document.createElement("label");
-      row.className = "compare-model-row";
-      row.innerHTML = `
-        <span class="compare-model-left">
-          <input type="checkbox" data-idx="${idx}" checked />
-          <span>
-            <div class="compare-model-name">${escapeHtml(t.model)}</div>
-            <div class="compare-model-cmd">${escapeHtml(t.command)}</div>
-          </span>
-        </span>
-        <span class="compare-quant-pill">● ${escapeHtml(t.quantize)}</span>
-      `;
-      row.querySelector("input").addEventListener("change", syncCompareSelectionUI);
-      frag.appendChild(row);
-    });
-    elCompareModelList.replaceChildren(frag);
 
     const suggestedSlug = prompt
       .replace(/[^a-zA-Z0-9\s]/g, "")
@@ -1848,7 +1967,7 @@
     elCompareNewProject.checked = false;
     elCompareProjectNameField.hidden = true;
 
-    syncCompareSelectionUI();
+    renderCompareModelRows();
     elCompareModal.hidden = false;
   }
 
@@ -1863,6 +1982,13 @@
     if (e.target === elCompareModal) elCompareModal.hidden = true;
   });
 
+  elCompareSelectRemaining.addEventListener("click", () => {
+    elCompareModelList.querySelectorAll('input[type="checkbox"]').forEach((b) => {
+      const t = compareTargets[Number(b.dataset.idx)];
+      b.checked = Boolean(t && !t.alreadyRun);
+    });
+    syncCompareSelectionUI();
+  });
   $("compare-select-all").addEventListener("click", () => {
     elCompareModelList.querySelectorAll('input[type="checkbox"]').forEach((b) => {
       b.checked = true;
@@ -1877,15 +2003,17 @@
   });
   $("compare-select-fast").addEventListener("click", () => {
     const fastPattern = /turbo|klein-4b|iris-3b$|schnell|boogu|lens/i;
+    const useNewProject = elCompareNewProject.checked;
     elCompareModelList.querySelectorAll('input[type="checkbox"]').forEach((b) => {
       const t = compareTargets[Number(b.dataset.idx)];
-      b.checked = Boolean(t && fastPattern.test(t.model));
+      b.checked = Boolean(t && fastPattern.test(t.model) && (useNewProject || !t.alreadyRun));
     });
     syncCompareSelectionUI();
   });
 
   elCompareNewProject.addEventListener("change", () => {
     elCompareProjectNameField.hidden = !elCompareNewProject.checked;
+    renderCompareModelRows();
     if (elCompareNewProject.checked) {
       elCompareProjectName.focus();
       elCompareProjectName.select();
